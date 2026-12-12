@@ -1,0 +1,440 @@
+use std::collections::HashSet;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::time::Duration;
+
+use cifra_core::analyze::{self, Audit};
+use cifra_core::breach;
+use cifra_core::import;
+use cifra_core::model::Item;
+use cifra_core::{store, Error, Result};
+use clap::{Parser, Subcommand};
+
+#[derive(Parser)]
+#[command(
+    name = "cifra",
+    version,
+    about = "Local-first encrypted password vault"
+)]
+struct Cli {
+    /// Path to the vault file
+    #[arg(
+        short,
+        long,
+        global = true,
+        default_value = "cifra.vault",
+        value_name = "FILE"
+    )]
+    vault: PathBuf,
+
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Create a new empty vault
+    Init,
+
+    /// Import a browser CSV export
+    Import {
+        /// Path to the CSV file
+        csv: PathBuf,
+
+        /// Overwrite and delete the CSV after a successful import
+        #[arg(long)]
+        shred_source: bool,
+    },
+
+    /// Audit the vault for weak and reused passwords
+    Audit {
+        /// Also check Have I Been Pwned (requires network)
+        #[arg(long)]
+        online: bool,
+    },
+
+    /// List entries
+    List {
+        /// Filter by title, username or url
+        #[arg(long)]
+        search: Option<String>,
+    },
+
+    /// Copy a password to the clipboard
+    Get {
+        /// Entry id or id prefix
+        id: String,
+
+        /// Print the password instead of using the clipboard
+        #[arg(long)]
+        show: bool,
+
+        /// Seconds before the clipboard is cleared (0 disables)
+        #[arg(long, default_value_t = 20)]
+        clear_after: u64,
+    },
+
+    /// Add an entry
+    Add {
+        #[arg(long)]
+        title: String,
+
+        #[arg(long, default_value = "")]
+        username: String,
+
+        #[arg(long, default_value = "")]
+        url: String,
+
+        #[arg(long, default_value = "")]
+        note: String,
+    },
+
+    /// Change the master password
+    Passwd,
+
+    /// Delete an entry
+    Delete {
+        /// Entry id or id prefix
+        id: String,
+
+        /// Skip the confirmation prompt
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
+fn main() -> ExitCode {
+    match run(Cli::parse()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("error: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(cli: Cli) -> Result<()> {
+    match cli.command {
+        Command::Init => cmd_init(&cli.vault),
+        Command::Import { csv, shred_source } => cmd_import(&cli.vault, &csv, shred_source),
+        Command::Audit { online } => cmd_audit(&cli.vault, online),
+        Command::List { search } => cmd_list(&cli.vault, search),
+        Command::Get {
+            id,
+            show,
+            clear_after,
+        } => cmd_get(&cli.vault, &id, show, clear_after),
+        Command::Add {
+            title,
+            username,
+            url,
+            note,
+        } => cmd_add(&cli.vault, title, username, url, note),
+        Command::Passwd => cmd_passwd(&cli.vault),
+        Command::Delete { id, yes } => cmd_delete(&cli.vault, &id, yes),
+    }
+}
+
+fn cmd_init(path: &Path) -> Result<()> {
+    if path.exists() {
+        return Err(Error::VaultExists(path.to_path_buf()));
+    }
+    let password = new_master_password()?;
+    store::init(path, &password)?;
+    println!("vault created: {}", path.display());
+    println!("reminder: without the master password this file cannot be opened");
+    Ok(())
+}
+
+fn cmd_import(path: &Path, csv: &Path, shred_source: bool) -> Result<()> {
+    let password = master_password("Master password: ")?;
+    let mut unlocked = store::open(path, &password)?;
+
+    let bytes = std::fs::read(csv)?;
+    let rows = import::parse_csv(&bytes)?;
+    if rows.is_empty() {
+        return Err(Error::Invalid("the CSV contained no entries".into()));
+    }
+
+    let mut seen: HashSet<(String, String)> = unlocked
+        .vault
+        .items
+        .iter()
+        .map(|item| (item.username.to_lowercase(), item.url.to_lowercase()))
+        .collect();
+
+    let mut added = 0;
+    let mut skipped = 0;
+    for row in rows {
+        let key = (row.username.to_lowercase(), row.url.to_lowercase());
+        if !seen.insert(key) {
+            skipped += 1;
+            continue;
+        }
+        unlocked.vault.items.push(Item::new(
+            row.title,
+            row.username,
+            row.password,
+            row.url,
+            row.note,
+        ));
+        added += 1;
+    }
+    unlocked.save(path)?;
+    println!("imported {added}, skipped {skipped} duplicate(s)");
+
+    if shred_source {
+        store::shred_file(csv)?;
+        println!("shredded {}", csv.display());
+        println!("note: shredding is best effort; on SSDs old blocks may survive");
+    }
+
+    print_audit(&analyze::audit(&unlocked.vault));
+    Ok(())
+}
+
+fn cmd_audit(path: &Path, online: bool) -> Result<()> {
+    let password = master_password("Master password: ")?;
+    let unlocked = store::open(path, &password)?;
+    print_audit(&analyze::audit(&unlocked.vault));
+
+    if online {
+        let unique: HashSet<&str> = unlocked
+            .vault
+            .items
+            .iter()
+            .map(|item| item.password.as_str())
+            .filter(|password| !password.is_empty())
+            .collect();
+        println!(
+            "\nchecking {} unique password(s) against Have I Been Pwned...",
+            unique.len()
+        );
+        match breach::check(&unlocked.vault) {
+            Ok(breaches) => print_breaches(&breaches),
+            Err(error) => eprintln!("online check failed: {error}"),
+        }
+    }
+
+    Ok(())
+}
+
+fn cmd_list(path: &Path, search: Option<String>) -> Result<()> {
+    let password = master_password("Master password: ")?;
+    let unlocked = store::open(path, &password)?;
+    let needle = search.map(|value| value.to_lowercase());
+
+    println!("{:<10}{:<28}{:<28}URL", "ID", "TITLE", "USERNAME");
+
+    let mut shown = 0;
+    for item in &unlocked.vault.items {
+        if let Some(needle) = &needle {
+            let haystack = format!("{} {} {}", item.title, item.username, item.url).to_lowercase();
+            if !haystack.contains(needle) {
+                continue;
+            }
+        }
+        println!(
+            "{:<10}{:<28}{:<28}{}",
+            item.short_id(),
+            truncate(&item.title, 26),
+            truncate(&item.username, 26),
+            item.url
+        );
+        shown += 1;
+    }
+
+    println!("\n{shown} item(s)");
+    Ok(())
+}
+
+fn cmd_get(path: &Path, id: &str, show: bool, clear_after: u64) -> Result<()> {
+    let password = master_password("Master password: ")?;
+    let unlocked = store::open(path, &password)?;
+    let item = unlocked.vault.find(id)?;
+
+    if show {
+        println!("{}\t{}\t{}", item.title, item.username, item.password);
+        return Ok(());
+    }
+
+    let mut clipboard =
+        arboard::Clipboard::new().map_err(|error| Error::Invalid(format!("clipboard: {error}")))?;
+    clipboard
+        .set_text(item.password.clone())
+        .map_err(|error| Error::Invalid(format!("clipboard: {error}")))?;
+    println!("copied {} ({}) to clipboard", item.title, item.username);
+
+    if clear_after == 0 {
+        println!("clipboard will not be cleared automatically");
+        return Ok(());
+    }
+
+    println!("clipboard clears in {clear_after}s");
+    std::thread::sleep(Duration::from_secs(clear_after));
+
+    let current = clipboard.get_text().unwrap_or_default();
+    if current == item.password {
+        let _ = clipboard.set_text(String::new());
+        println!("clipboard cleared");
+    } else {
+        println!("clipboard changed; left untouched");
+    }
+    Ok(())
+}
+
+fn cmd_add(path: &Path, title: String, username: String, url: String, note: String) -> Result<()> {
+    let password = master_password("Master password: ")?;
+    let mut unlocked = store::open(path, &password)?;
+
+    let secret = rpassword::prompt_password("Entry password: ")?;
+    if secret.is_empty() {
+        return Err(Error::Invalid("entry password cannot be empty".into()));
+    }
+
+    unlocked
+        .vault
+        .items
+        .push(Item::new(title, username, secret, url, note));
+    unlocked.save(path)?;
+    println!("entry added");
+    Ok(())
+}
+
+fn cmd_passwd(path: &Path) -> Result<()> {
+    let current = master_password("Current master password: ")?;
+
+    let new = rpassword::prompt_password("New master password: ")?;
+    ensure_strong(&new)?;
+    let again = rpassword::prompt_password("Repeat new master password: ")?;
+    if new != again {
+        return Err(Error::Invalid("passwords do not match".into()));
+    }
+
+    store::change_password(path, &current, &new)?;
+    println!("master password changed");
+    Ok(())
+}
+
+fn cmd_delete(path: &Path, id: &str, yes: bool) -> Result<()> {
+    let password = master_password("Master password: ")?;
+    let mut unlocked = store::open(path, &password)?;
+
+    if !yes {
+        let item = unlocked.vault.find(id)?;
+        let question = format!("Delete '{}' ({})?", item.title, item.username);
+        if !confirm(&question)? {
+            println!("cancelled");
+            return Ok(());
+        }
+    }
+
+    let removed = unlocked.vault.remove(id)?;
+    unlocked.save(path)?;
+    println!("deleted {}", removed.title);
+    Ok(())
+}
+
+fn print_audit(report: &Audit) {
+    println!("\n{} entries", report.total);
+
+    if report.weak.is_empty() {
+        println!("weak: none");
+    } else {
+        println!("weak ({}):", report.weak.len());
+        for finding in &report.weak {
+            println!(
+                "  {}  {:<28} {}",
+                finding.id,
+                truncate(&finding.title, 26),
+                finding.reason
+            );
+        }
+    }
+
+    if report.reused.is_empty() {
+        println!("reused: none");
+    } else {
+        println!("reused ({} group(s)):", report.reused.len());
+        for group in &report.reused {
+            let names: Vec<String> = group
+                .items
+                .iter()
+                .map(|(id, title)| format!("{title} ({id})"))
+                .collect();
+            println!("  {}", names.join(", "));
+        }
+    }
+}
+
+fn print_breaches(breaches: &[breach::Breach]) {
+    if breaches.is_empty() {
+        println!("breached: none");
+        return;
+    }
+
+    println!("breached ({}):", breaches.len());
+    for breach in breaches {
+        println!(
+            "  {}  {:<28} seen {} time(s)",
+            breach.id,
+            truncate(&breach.title, 26),
+            breach.count
+        );
+    }
+}
+
+fn master_password(prompt: &str) -> Result<String> {
+    if let Some(password) = password_from_env() {
+        return Ok(password);
+    }
+    Ok(rpassword::prompt_password(prompt)?)
+}
+
+fn new_master_password() -> Result<String> {
+    if let Some(password) = password_from_env() {
+        ensure_strong(&password)?;
+        return Ok(password);
+    }
+    let first = rpassword::prompt_password("New master password: ")?;
+    ensure_strong(&first)?;
+    let second = rpassword::prompt_password("Repeat master password: ")?;
+    if first != second {
+        return Err(Error::Invalid("passwords do not match".into()));
+    }
+    Ok(first)
+}
+
+/// `CIFRA_PASSWORD` exists for scripting and tests. It is deliberately
+/// undocumented on the command line so it does not become an easy habit.
+fn password_from_env() -> Option<String> {
+    std::env::var("CIFRA_PASSWORD")
+        .ok()
+        .filter(|password| !password.is_empty())
+}
+
+fn ensure_strong(password: &str) -> Result<()> {
+    if password.chars().count() < 12 {
+        return Err(Error::Invalid(
+            "master password must be at least 12 characters".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn confirm(question: &str) -> Result<bool> {
+    print!("{question} [y/N] ");
+    std::io::stdout().flush()?;
+    let mut line = String::new();
+    std::io::stdin().read_line(&mut line)?;
+    Ok(matches!(line.trim().to_lowercase().as_str(), "y" | "yes"))
+}
+
+fn truncate(value: &str, max: usize) -> String {
+    if value.chars().count() <= max {
+        return value.to_string();
+    }
+    let head: String = value.chars().take(max.saturating_sub(1)).collect();
+    format!("{head}…")
+}
