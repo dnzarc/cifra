@@ -134,3 +134,58 @@ fn skips_rows_without_password() {
     let rows = import::parse_csv(csv).unwrap();
     assert!(rows.is_empty());
 }
+
+#[test]
+fn generated_password_has_requested_length_and_classes() {
+    let password = cifra_core::generate::password(24, true);
+    assert_eq!(password.chars().count(), 24);
+    assert!(password.chars().any(|c| c.is_ascii_lowercase()));
+    assert!(password.chars().any(|c| c.is_ascii_uppercase()));
+    assert!(password.chars().any(|c| c.is_ascii_digit()));
+    assert!(password.chars().any(|c| !c.is_ascii_alphanumeric()));
+}
+
+#[test]
+fn generated_password_can_skip_symbols_and_ambiguous_glyphs() {
+    for _ in 0..50 {
+        let password = cifra_core::generate::password(32, false);
+        assert_eq!(password.chars().count(), 32);
+        assert!(password.chars().all(|c| c.is_ascii_alphanumeric()));
+        for ambiguous in ['l', 'I', 'O', '0', '1'] {
+            assert!(!password.contains(ambiguous), "found {ambiguous}");
+        }
+    }
+}
+
+#[test]
+fn generated_password_never_panics_on_short_lengths() {
+    for length in 0..8 {
+        let password = cifra_core::generate::password(length, true);
+        assert_eq!(password.chars().count(), length);
+    }
+}
+
+#[test]
+fn update_persists_changes() {
+    let (_dir, path) = temp_vault();
+    store::init(&path, "correct horse battery").unwrap();
+
+    let mut unlocked = store::open(&path, "correct horse battery").unwrap();
+    let item = Item::new("GitHub", "deniz", "old-secret", "", "");
+    let id = item.short_id().to_string();
+    unlocked.vault.items.push(item);
+    unlocked.save(&path).unwrap();
+    drop(unlocked);
+
+    let mut unlocked = store::open(&path, "correct horse battery").unwrap();
+    let item = unlocked.vault.find_mut(&id).unwrap();
+    item.title = "GitHub Work".to_string();
+    item.set_password("new-secret");
+    unlocked.save(&path).unwrap();
+    drop(unlocked);
+
+    let reopened = store::open(&path, "correct horse battery").unwrap();
+    let item = reopened.vault.find(&id).unwrap();
+    assert_eq!(item.title, "GitHub Work");
+    assert_eq!(item.password, "new-secret");
+}

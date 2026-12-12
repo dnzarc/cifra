@@ -7,6 +7,7 @@ pub mod analyze;
 pub mod breach;
 pub mod crypto;
 pub mod error;
+pub mod generate;
 pub mod import;
 pub mod model;
 pub mod store;

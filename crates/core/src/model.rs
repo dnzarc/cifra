@@ -39,6 +39,12 @@ impl Item {
     pub fn short_id(&self) -> &str {
         &self.id[..8]
     }
+
+    /// Replace the secret, scrubbing the previous value first.
+    pub fn set_password(&mut self, password: impl Into<String>) {
+        self.password.zeroize();
+        self.password = password.into();
+    }
 }
 
 // Secrets never leave memory in place: scrub them when the item is dropped.

@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use cifra_core::analyze::{self, Audit};
 use cifra_core::breach;
+use cifra_core::generate;
 use cifra_core::import;
 use cifra_core::model::Item;
 use cifra_core::{store, Error, Result};
@@ -91,9 +92,49 @@ enum Command {
         note: String,
     },
 
+    /// Update an entry
+    Update {
+        /// Entry id or id prefix
+        id: String,
+
+        #[arg(long)]
+        title: Option<String>,
+
+        #[arg(long)]
+        username: Option<String>,
+
+        #[arg(long)]
+        url: Option<String>,
+
+        #[arg(long)]
+        note: Option<String>,
+
+        /// Prompt for a new password (paste the generated one)
+        #[arg(long, conflicts_with = "from_clipboard")]
+        password: bool,
+
+        /// Read the new password from the clipboard
+        #[arg(long)]
+        from_clipboard: bool,
+    },
+
+    /// Generate a strong password and copy it to the clipboard
+    Generate {
+        /// Password length
+        #[arg(long, default_value_t = 24)]
+        length: usize,
+
+        /// Exclude symbols
+        #[arg(long)]
+        no_symbols: bool,
+
+        /// Print the password instead of using the clipboard
+        #[arg(long)]
+        show: bool,
+    },
+
     /// Change the master password
     Passwd,
-
     /// Delete an entry
     Delete {
         /// Entry id or id prefix
@@ -103,6 +144,15 @@ enum Command {
         #[arg(long)]
         yes: bool,
     },
+}
+
+struct UpdateFields {
+    title: Option<String>,
+    username: Option<String>,
+    url: Option<String>,
+    note: Option<String>,
+    password: bool,
+    from_clipboard: bool,
 }
 
 fn main() -> ExitCode {
@@ -132,6 +182,31 @@ fn run(cli: Cli) -> Result<()> {
             url,
             note,
         } => cmd_add(&cli.vault, title, username, url, note),
+        Command::Update {
+            id,
+            title,
+            username,
+            url,
+            note,
+            password,
+            from_clipboard,
+        } => cmd_update(
+            &cli.vault,
+            &id,
+            UpdateFields {
+                title,
+                username,
+                url,
+                note,
+                password,
+                from_clipboard,
+            },
+        ),
+        Command::Generate {
+            length,
+            no_symbols,
+            show,
+        } => cmd_generate(length, !no_symbols, show),
         Command::Passwd => cmd_passwd(&cli.vault),
         Command::Delete { id, yes } => cmd_delete(&cli.vault, &id, yes),
     }
@@ -303,6 +378,96 @@ fn cmd_add(path: &Path, title: String, username: String, url: String, note: Stri
     Ok(())
 }
 
+fn cmd_update(path: &Path, id: &str, fields: UpdateFields) -> Result<()> {
+    let UpdateFields {
+        title,
+        username,
+        url,
+        note,
+        password: change_password,
+        from_clipboard,
+    } = fields;
+
+    let master = master_password("Master password: ")?;
+    let mut unlocked = store::open(path, &master)?;
+
+    let new_password = if from_clipboard {
+        let text = read_clipboard()?;
+        if text.is_empty() {
+            return Err(Error::Invalid("the clipboard is empty".into()));
+        }
+        Some(text)
+    } else if change_password {
+        let secret = rpassword::prompt_password("New entry password (paste from clipboard): ")?;
+        if secret.is_empty() {
+            return Err(Error::Invalid("entry password cannot be empty".into()));
+        }
+        Some(secret)
+    } else {
+        None
+    };
+
+    let short_id;
+    {
+        let item = unlocked.vault.find_mut(id)?;
+        let mut changed = false;
+
+        if let Some(value) = title {
+            item.title = value;
+            changed = true;
+        }
+        if let Some(value) = username {
+            item.username = value;
+            changed = true;
+        }
+        if let Some(value) = url {
+            item.url = value;
+            changed = true;
+        }
+        if let Some(value) = note {
+            item.note = value;
+            changed = true;
+        }
+        if let Some(secret) = new_password {
+            item.set_password(secret);
+            changed = true;
+        }
+
+        if !changed {
+            return Err(Error::Invalid(
+                "nothing to update; pass at least one option".into(),
+            ));
+        }
+        short_id = item.short_id().to_string();
+    }
+
+    unlocked.save(path)?;
+    println!("updated {short_id}");
+    Ok(())
+}
+
+fn cmd_generate(length: usize, symbols: bool, show: bool) -> Result<()> {
+    if !(8..=128).contains(&length) {
+        return Err(Error::Invalid("length must be between 8 and 128".into()));
+    }
+
+    let password = generate::password(length, symbols);
+    if show {
+        println!("{password}");
+        return Ok(());
+    }
+
+    let mut clipboard =
+        arboard::Clipboard::new().map_err(|error| Error::Invalid(format!("clipboard: {error}")))?;
+    clipboard
+        .set_text(password)
+        .map_err(|error| Error::Invalid(format!("clipboard: {error}")))?;
+
+    println!("generated a {length} character password and copied it to the clipboard");
+    println!("paste it into the site, then run: cifra update <id> --from-clipboard");
+    Ok(())
+}
+
 fn cmd_passwd(path: &Path) -> Result<()> {
     let current = master_password("Current master password: ")?;
 
@@ -384,6 +549,14 @@ fn print_breaches(breaches: &[breach::Breach]) {
             breach.count
         );
     }
+}
+
+fn read_clipboard() -> Result<String> {
+    let mut clipboard =
+        arboard::Clipboard::new().map_err(|error| Error::Invalid(format!("clipboard: {error}")))?;
+    clipboard
+        .get_text()
+        .map_err(|error| Error::Invalid(format!("clipboard: {error}")))
 }
 
 fn master_password(prompt: &str) -> Result<String> {

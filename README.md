@@ -61,6 +61,13 @@ cifra --vault my.vault get 57e10099 --show       # print instead
 cifra --vault my.vault add --title GitHub --username deniz --url https://github.com
 cifra --vault my.vault delete 57e10099
 cifra --vault my.vault passwd
+
+# Rotate a password: generate, paste into the site, then update the vault
+cifra generate                       # 24 chars, copied to clipboard
+cifra generate --length 32 --no-symbols
+cifra update 57e10099 --password     # paste the generated secret
+cifra update 57e10099 --from-clipboard  # take the generated secret from the clipboard
+cifra update 57e10099 --title "GitHub Work" --username deniz@work
 ```
 
 ## Security design
