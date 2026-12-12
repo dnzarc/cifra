@@ -23,6 +23,7 @@ struct Cli {
         short,
         long,
         global = true,
+        env = "CIFRA_VAULT",
         default_value = "cifra.vault",
         value_name = "FILE"
     )]

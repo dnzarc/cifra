@@ -36,6 +36,12 @@ The binary lands in `target/release/cifra.exe`.
 
 ## Usage
 
+Set `CIFRA_VAULT` once to skip typing `--vault` every time:
+
+```sh
+setx CIFRA_VAULT "C:\Users\you\my.vault"
+```
+
 ```sh
 # Create a vault (you will be asked for a master password, 12+ chars)
 cifra --vault my.vault init
