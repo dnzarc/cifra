@@ -6,8 +6,8 @@ Cifra keeps your passwords in a single encrypted file on your own disk. Nothing
 leaves the machine except an optional, anonymous breach check — and even then,
 only the first five characters of a SHA-1 hash.
 
-> **Status:** early. Phase 1 (vault + audit + CLI). A desktop UI and automatic
-> password rotation are planned, not built.
+> **Status:** early. Phase 1 (vault + audit + CLI) and Phase 2 (desktop UI) are
+> built. Browser autofill and automatic password rotation are planned, not built.
 
 ## Why
 
@@ -32,7 +32,8 @@ Requires Rust (stable) and the Visual Studio C++ build tools on Windows.
 cargo build --release
 ```
 
-The binary lands in `target/release/cifra.exe`.
+The binaries land in `target/release/cifra.exe` (CLI) and
+`target/release/cifra-app.exe` (desktop UI).
 
 ## Usage
 
@@ -70,6 +71,19 @@ cifra update 57e10099 --from-clipboard  # take the generated secret from the cli
 cifra update 57e10099 --title "GitHub Work" --username deniz@work
 ```
 
+## Desktop app
+
+The Tauri window wraps the same core. It reads `CIFRA_VAULT` for the vault path
+and offers the vault list, detail view, password rotation (generate, copy, save)
+and the audit panel.
+
+```sh
+cargo run -p cifra-app
+```
+
+The UI is plain HTML/CSS/JS with no build step. Opened outside Tauri it runs in
+demo mode (master password `demo`) for fast UI iteration.
+
 ## Security design
 
 | Decision | Why |
@@ -80,7 +94,7 @@ cifra update 57e10099 --title "GitHub Work" --username deniz@work
 | Atomic writes | A crash mid-save cannot corrupt the vault |
 | `zeroize` on drop | Passwords are scrubbed from memory when no longer needed |
 | k-anonymity breach check | Full hash never leaves the machine; the match is local |
-| Quartz KDF param limits | A hostile vault file cannot trigger a memory DoS |
+| Strict KDF parameter limits | A hostile vault file cannot trigger a memory DoS |
 
 ### Honest limits
 
@@ -98,7 +112,7 @@ cifra update 57e10099 --title "GitHub Work" --username deniz@work
 ## Roadmap
 
 1. **Phase 1 — vault + audit + CLI** ✅
-2. **Phase 2 — Tauri desktop UI** (same core, real UI)
+2. **Phase 2 — Tauri desktop UI** ✅
 3. **Phase 3 — browser extension + native messaging** (autofill without CDP hacks)
 4. **Phase 4 — rotation engine** (start with one API-backed site, not twenty)
 

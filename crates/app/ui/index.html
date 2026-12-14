@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cifra</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <section id="lock" class="lock-screen">
+    <div class="lock-card">
+      <div class="brand">
+        <div class="brand-mark">C</div>
+        <div class="brand-text">
+          <h1>Cifra</h1>
+          <p>Local-first password vault</p>
+        </div>
+      </div>
+
+      <form id="lock-form" class="lock-form" novalidate>
+        <div class="field">
+          <label for="vault-path">Vault file</label>
+          <input id="vault-path" type="text" spellcheck="false" autocomplete="off" placeholder="C:\path\to\vault" />
+        </div>
+        <div class="field">
+          <label id="password-label" for="master-password">Master password</label>
+          <input id="master-password" type="password" autocomplete="current-password" placeholder="Enter your master password" />
+        </div>
+        <div class="field" id="confirm-field" hidden>
+          <label for="confirm-password">Repeat master password</label>
+          <input id="confirm-password" type="password" autocomplete="new-password" placeholder="Repeat to confirm" />
+        </div>
+
+        <p id="lock-error" class="form-error" role="alert" hidden></p>
+        <button id="unlock-btn" class="btn primary block" type="submit">Unlock vault</button>
+      </form>
+
+      <button id="create-vault-btn" class="btn link" type="button" hidden>No vault here? Create a new one</button>
+      <p class="lock-foot">Argon2id + AES-256-GCM &middot; your secrets stay on this machine</p>
+    </div>
+  </section>
+
+  <div id="app" class="app-shell" hidden>
+    <header class="topbar">
+      <div class="topbar-brand">
+        <span class="brand-mark small">C</span>
+        <span>Cifra</span>
+      </div>
+      <nav class="tabs" aria-label="Sections">
+        <button class="tab active" data-tab="vault" type="button">Vault</button>
+        <button class="tab" data-tab="audit" type="button">Audit <span id="audit-badge" class="badge" hidden></span></button>
+      </nav>
+      <div class="topbar-right">
+        <span id="vault-name" class="vault-name"></span>
+        <button id="lock-btn" class="btn ghost small" type="button">Lock</button>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <section id="tab-vault" class="tab-panel vault-layout">
+        <aside class="list-pane">
+          <div class="search-wrap">
+            <input id="search" type="search" placeholder="Search title, username or URL" autocomplete="off" spellcheck="false" />
+          </div>
+          <div class="list-meta"><span id="item-count">0 entries</span></div>
+          <ul id="item-list" class="item-list" role="listbox" aria-label="Vault entries"></ul>
+        </aside>
+
+        <section class="detail-pane">
+          <div id="detail-empty" class="empty-state">
+            <div class="empty-glyph">&#9671;</div>
+            <p>Select an entry to view it.</p>
+          </div>
+
+          <div id="detail-body" class="detail-body" hidden>
+            <div class="detail-head">
+              <div>
+                <h2 id="detail-title"></h2>
+                <p id="detail-url" class="detail-url"></p>
+              </div>
+              <div class="detail-head-actions">
+                <button id="btn-edit" class="btn ghost small" type="button">Edit</button>
+                <button id="btn-delete" class="btn danger-ghost small" type="button">Delete</button>
+              </div>
+            </div>
+
+            <div class="detail-grid">
+              <div class="kv">
+                <span class="kv-label">Username</span>
+                <div class="kv-value-row">
+                  <span id="detail-username" class="kv-value"></span>
+                  <button id="btn-copy-username" class="btn icon" type="button">Copy</button>
+                </div>
+              </div>
+
+              <div class="kv">
+                <span class="kv-label">Password</span>
+                <div class="kv-value-row">
+                  <span id="detail-password" class="password-value masked">&#8226;&#8226;&#8226;&#8226;&#8226;&#8226;&#8226;&#8226;&#8226;&#8226;&#8226;&#8226;</span>
+                  <div class="btn-row">
+                    <button id="btn-reveal" class="btn icon" type="button">Show</button>
+                    <button id="btn-copy" class="btn icon accent" type="button">Copy</button>
+                  </div>
+                </div>
+                <p class="hint">Clipboard clears itself 20 seconds after copying.</p>
+              </div>
+
+              <div class="kv" id="detail-note-wrap" hidden>
+                <span class="kv-label">Note</span>
+                <p id="detail-note" class="kv-value note-value"></p>
+              </div>
+            </div>
+
+            <form id="edit-form" class="edit-form" hidden>
+              <div class="edit-grid">
+                <label class="field"><span>Title</span><input id="edit-title" type="text" /></label>
+                <label class="field"><span>Username</span><input id="edit-username" type="text" /></label>
+                <label class="field"><span>URL</span><input id="edit-url" type="text" /></label>
+                <label class="field"><span>Note</span><input id="edit-note" type="text" /></label>
+              </div>
+              <div class="btn-row">
+                <button class="btn primary small" type="submit">Save changes</button>
+                <button id="edit-cancel" class="btn ghost small" type="button">Cancel</button>
+              </div>
+            </form>
+
+            <div class="rotate-card">
+              <div class="rotate-head">
+                <h3>Change password</h3>
+                <p class="hint">Generate a strong secret, paste it into the site, then save it here.</p>
+              </div>
+              <div class="rotate-controls">
+                <label class="inline-field">Length
+                  <select id="gen-length">
+                    <option value="16">16</option>
+                    <option value="20">20</option>
+                    <option value="24" selected>24</option>
+                    <option value="32">32</option>
+                    <option value="48">48</option>
+                  </select>
+                </label>
+                <label class="checkbox-field"><input id="gen-symbols" type="checkbox" checked /> Symbols</label>
+                <button id="btn-generate" class="btn primary small" type="button">Generate</button>
+              </div>
+              <div id="generated-row" class="generated-row" hidden>
+                <code id="generated-value" class="generated-value"></code>
+                <div class="btn-row">
+                  <button id="btn-copy-generated" class="btn icon" type="button">Copy</button>
+                  <button id="btn-save-generated" class="btn icon accent" type="button">Save to entry</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </section>
+
+      <section id="tab-audit" class="tab-panel audit-layout" hidden>
+        <div class="audit-inner">
+          <div class="audit-head">
+            <div>
+              <h2>Audit</h2>
+              <p class="hint">Weak, reused and breached passwords across your vault.</p>
+            </div>
+            <button id="btn-check-breaches" class="btn primary small" type="button">Check breaches online</button>
+          </div>
+
+          <div class="stats">
+            <div class="stat-card"><span class="stat-value" id="stat-weak">0</span><span class="stat-label">Weak</span></div>
+            <div class="stat-card"><span class="stat-value" id="stat-reused">0</span><span class="stat-label">Reused groups</span></div>
+            <div class="stat-card"><span class="stat-value" id="stat-breached">&ndash;</span><span class="stat-label">Breached</span></div>
+          </div>
+
+          <div class="audit-section">
+            <h3>Weak passwords</h3>
+            <ul id="audit-weak-list" class="audit-list"></ul>
+          </div>
+          <div class="audit-section">
+            <h3>Reused passwords</h3>
+            <ul id="audit-reused-list" class="audit-list"></ul>
+          </div>
+          <div class="audit-section">
+            <h3>Breached passwords</h3>
+            <p class="hint">Only the first five characters of each SHA-1 hash leave this machine.</p>
+            <ul id="audit-breach-list" class="audit-list"></ul>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+  <script src="app.js"></script>
+</body>
+</html>
