@@ -44,7 +44,13 @@ jobs:
           npm install --prefix target/tauri-cli --no-save @tauri-apps/cli@^2
 
       - name: Build release binaries
-        run: cargo build --release --workspace
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo build --release -p cifra-cli -p cifra-host
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --release -p cifra-app
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Sign release binaries (when signing secrets are configured)
         shell: pwsh

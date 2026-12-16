@@ -27,6 +27,9 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-
 
+      - name: Build bundled CLI and host binaries
+        run: cargo build --release -p cifra-cli -p cifra-host
+
       - name: Run Rust workspace tests
         run: cargo test --workspace
 
@@ -50,6 +53,10 @@ jobs:
       - name: Run Playwright browser tests
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
           node tests/layout.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node tests/history.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node tests/navigation.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
