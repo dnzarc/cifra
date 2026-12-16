@@ -11,7 +11,7 @@ function fixture() {
   window.top = window;
   const context = {
     URL, Event, window, location:new URL(site), getComputedStyle:()=>({visibility:"visible"}),
-    document:{querySelector:()=>({}),querySelectorAll:()=>[pass]}
+    document:{querySelector:sel=>(sel.includes("one-time-code")||sel.includes("captcha"))?null:{},querySelectorAll:()=>[pass]}
   };
   vm.runInNewContext(code.slice(code.indexOf("function fill("),code.indexOf("form.onsubmit")),context);
   return {context,form,user,pass};
@@ -42,8 +42,12 @@ function changeFixture() {
     hasAttribute:()=>false, maxLength:-1, minLength:-1, validity:{valid:true}
   }));
   f.form.elements = fields;
+  f.form.checkValidity = () => true;
+  f.submitted = 0;
+  f.form.requestSubmit = () => { f.submitted++; };
   f.context.document.querySelectorAll = () => fields;
-  return {...f,fields};
+  f.fields = fields;
+  return f;
 }
 test("change requires a same-origin, unambiguous, empty form",()=>{
   for (const alter of [
@@ -72,4 +76,31 @@ test("change inspection is read-only and fill maps autocomplete roles",()=>{
   assert.ok(f.fields.every(el=>!el.value));
   assert.ok(f.context.changeForm(site,"old","next"));
   assert.deepEqual(f.fields.map(el=>el.value),["next","next","old"]);
+  assert.ok(f.context.changeForm(site,"old","next"));
+  assert.deepEqual(f.fields.map(el=>el.value),["next","next","old"]);
+  f.fields[1].value="different";
+  assert.equal(f.context.changeForm(site,"old","next"),false);
+  assert.equal(f.fields[1].value,"different");
+});
+test("submit only runs after explicit call and guards captcha and 2fa",()=>{
+  const f=changeFixture();
+  assert.equal(f.context.submitChangeForm(site),"invalid");
+  assert.equal(f.submitted,0);
+  assert.ok(f.context.changeForm(site,"old","next"));
+  assert.equal(f.context.submitChangeForm(site),"submitted");
+  assert.equal(f.submitted,1);
+  const g=changeFixture();
+  g.context.document.querySelector = sel => sel.includes("one-time-code") ? {} : null;
+  assert.ok(g.context.changeForm(site,"old","next"));
+  assert.equal(g.context.submitChangeForm(site),"2fa");
+  assert.equal(g.submitted,0);
+  const h=changeFixture();
+  h.context.document.querySelector = sel => sel.includes("captcha") ? {getClientRects:()=>[1]} : null;
+  assert.ok(h.context.changeForm(site,"old","next"));
+  assert.equal(h.context.submitChangeForm(site),"captcha");
+  assert.equal(h.submitted,0);
+  const c=changeFixture();
+  assert.ok(c.context.changeForm(site,"old","next"));
+  assert.ok(c.context.clearChangeForm(site));
+  assert.ok(c.fields.every(el=>!el.value));
 });

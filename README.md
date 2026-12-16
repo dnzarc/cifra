@@ -9,9 +9,10 @@ only the first five characters of a SHA-1 hash.
 > **Status:** early alpha (pre-release `v0.2.0-alpha.1`). Phase 1 (vault + audit
 > + CLI), Phase 2 (desktop UI) and Phase 3 (experimental Brave/Chrome autofill)
 > are built. Phase 4 is in progress: local password history/restore, assisted
-> password change forms and encrypted local backups are implemented; site
-> submission stays manual. Binaries are unsigned — test with a disposable vault
-> and back up your vault first.
+> password change forms and encrypted local backups are implemented. The
+> extension popup can explicitly submit a filled change form (Submit now) with
+> captcha and one-time-code guards; final confirmation stays manual in desktop.
+> Binaries are unsigned — test with a disposable vault and back up your vault first.
 
 ## Why
 
@@ -167,7 +168,7 @@ demo mode (master password `demo`) for fast UI iteration.
 1. **Phase 1 — vault + audit + CLI** ✅
 2. **Phase 2 — Tauri desktop UI** ✅
 3. **Phase 3 — browser extension + native messaging** ✅ (experimental, Brave/Chrome on Windows)
-4. **Phase 4 — rotation engine** 🚧 (history, assisted change forms and local backups done; submission stays manual)
+4. **Phase 4 — rotation engine** 🚧 (history, assisted change forms, explicit Submit now in the extension and local backups done; manual confirmation remains)
 
 ## Development
 
@@ -206,8 +207,10 @@ Open a trusted HTTPS login page, click Cifra, verify the origin, unlock in
 the extension popup and choose one account within 60 seconds. The popup
 handles the master password and sends it to the local host. No desktop unlock
 is shared. Only the top document, exact origin and simple same-origin POST
-forms are supported. Cifra never submits the form. Page scripts can read
-filled values. Use synthetic accounts for testing.
+forms are supported. Login forms are only filled. For a pending password
+change the popup offers Submit now after filling; nothing is sent until you
+click it, and it refuses when a visible captcha or one-time-code field is
+detected. Page scripts can read filled values. Use synthetic accounts for testing.
 
 ### Isolated browser regression (Windows, Node 24)
 
@@ -275,17 +278,23 @@ extension after an update.
    session was already open, reopen Cifra and unlock again after the vault edit.
    On a supported form, click **Fill change form** for the signed-in account.
    Verify the site and account yourself. Cifra does not identify who is signed in.
-3. Review and submit manually. Cifra fills only an empty top-level same-origin
-   HTTPS POST form with one current-password and one or two new-password inputs
-   explicitly marked by autocomplete. For other forms use **Copy new password**
-   in desktop. Clipboard clearing after 20 seconds is best effort.
+3. Review and submit. Cifra fills only an empty (or already matching) top-level
+   same-origin HTTPS POST form with one current-password and one or two
+   new-password inputs explicitly marked by autocomplete. After filling, the
+   popup shows **Submit now** and **Clear & cancel**; clicking Submit now sends
+   the form (validation runs again first). If a captcha or one-time-code field
+   is visible, Cifra keeps the values filled and asks you to finish on the site
+   yourself. For other forms use **Copy new password** in desktop. Clipboard
+   clearing after 20 seconds is best effort.
 4. Only after the site accepts the change, choose **Site accepted** and
    **Confirm update** in desktop. The former password enters local history.
    If the change failed, discard only when certain the old password still works.
    If uncertain, keep the pending change. Look for [Pending] after reopening.
 
-The extension does not submit forms or call account APIs. Quick generate is
-the older manual path and does not create a recoverable pending password.
+The extension never submits a filled change form without your explicit Submit
+now click in the popup, and it does not call account APIs or auto-confirm
+success. Quick generate is the older manual path and does not create a
+recoverable pending password.
 
 ### Finding password settings
 
@@ -301,7 +310,7 @@ visible English or Turkish settings links on the active page. Otherwise both
 clients offer /.well-known/change-password on the HTTPS origin. Unsupported
 sites may return a 404. Open the site's account menu and try the popup again.
 The popup never requests extra host access for navigation. No automatic
-login, form submission, CAPTCHA handling or two-factor verification is performed.
+navigation step itself performs no login, form submission, CAPTCHA handling or two-factor verification.
 Navigation to another domain does not grant it access to the original login.
 
 Run node tests/navigation.cjs with the isolated browser prerequisites above.

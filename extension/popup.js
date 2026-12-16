@@ -2,12 +2,18 @@ const form = document.querySelector("form");
 const field = document.querySelector("input");
 const choices = document.querySelector("#choices");
 const statusLine = document.querySelector("[role=status]");
+const actions = document.querySelector("#actions");
+const submitChangeButton = document.querySelector("#submit-change");
+const cancelChangeButton = document.querySelector("#cancel-change");
 let target, originUrl, port, timer;
+let filledChange = false;
 
 function finish(message) {
   clearTimeout(timer);
   port?.disconnect();
   port = null;
+  filledChange = false;
+  actions.hidden = true;
   choices.replaceChildren();
   field.value = "";
   form.hidden = true;
@@ -69,7 +75,7 @@ function changeForm(site, current, next) {
   if (old.length !== 1 || fresh.length !== fields.length - 1) return false;
   if (next === undefined) return true;
   const values = fields.map(el => el === old[0] ? current : next);
-  if (fields.some((el,i) => el.value || (el.maxLength >= 0 && values[i].length > el.maxLength) ||
+  if (fields.some((el,i) => (el.value && el.value !== values[i]) || (el.maxLength >= 0 && values[i].length > el.maxLength) ||
       values[i].length < el.minLength)) return false;
   fields.forEach((el,i) => { el.value = values[i]; });
   if (fields.some(el => !el.validity.valid)) {
@@ -81,6 +87,54 @@ function changeForm(site, current, next) {
     el.dispatchEvent(new Event("change",{bubbles:true}));
   }
   return fields.every((el,i) => el.isConnected && el.value === values[i]);
+}
+
+// Runs in the top document. Clears a previously filled, still valid change form.
+function clearChangeForm(site) {
+  if (window !== window.top || location.protocol !== "https:" || location.origin !== site) return false;
+  const fields = [...document.querySelectorAll('input[type=password]')];
+  if (fields.length < 2 || fields.length > 3) return false;
+  const form = fields[0].form;
+  if (!form || fields.some(el => el.form !== form)) return false;
+  fields.forEach(el => {
+    el.value = "";
+    el.dispatchEvent(new Event("input", {bubbles:true}));
+    el.dispatchEvent(new Event("change", {bubbles:true}));
+  });
+  return fields.every(el => !el.value);
+}
+
+// Runs in the top document only after the user clicks Submit now in the popup.
+function submitChangeForm(site) {
+  if (window !== window.top || location.protocol !== "https:" || location.origin !== site) return "invalid";
+  const fields = [...document.querySelectorAll('input[type=password]')];
+  if (fields.length < 2 || fields.length > 3) return "invalid";
+  const form = fields[0].form;
+  if (!form || form.method !== "post" || new URL(form.action).origin !== site ||
+      (form.target && form.target !== "_self") ||
+      [...form.elements].some(el => el.hasAttribute("formaction") || el.hasAttribute("formmethod"))) return "invalid";
+  if (!fields.every(el => el.form === form && el.value && !el.matches(":disabled") && !el.readOnly &&
+      el.getClientRects().length && getComputedStyle(el).visibility === "visible" &&
+      !el.closest("[hidden],[inert],[aria-hidden=true]"))) return "invalid";
+  const old = fields.filter(el => el.autocomplete === "current-password");
+  const fresh = fields.filter(el => el.autocomplete === "new-password");
+  if (old.length !== 1 || fresh.length !== fields.length - 1) return "invalid";
+  if (fields.some(el => !el.validity.valid)) return "invalid";
+  if (typeof form.checkValidity === "function" && !form.checkValidity()) return "invalid";
+  if (document.querySelector('input[autocomplete="one-time-code"]')) return "2fa";
+  const captcha = document.querySelector('iframe[src*="captcha" i],iframe[src*="recaptcha" i],[class*="captcha" i],[id*="captcha" i],[name*="captcha" i]');
+  if (captcha && captcha.getClientRects && captcha.getClientRects().length && getComputedStyle(captcha).visibility === "visible") {
+    return "captcha";
+  }
+  if (typeof form.requestSubmit === "function") form.requestSubmit();
+  else form.submit();
+  return "submitted";
+}
+
+function stopSession() {
+  clearTimeout(timer);
+  port?.disconnect();
+  port = null;
 }
 
 const lockButton = document.querySelector("#lock");
@@ -134,8 +188,14 @@ async function lookup(resume) {
         try {
           const [result] = await chrome.scripting.executeScript({target, func:changing ? changeForm : fill, args:[originUrl,...data]});
           if (changing) {
-            finish(result.result ? "Review and submit on the site. After success, confirm in Cifra desktop." :
-              "Check the password rules and clear the password fields. Your change is still pending.");
+            if (result.result) {
+              filledChange = true;
+              stopSession();
+              statusLine.textContent = "Change form filled. Review the page, then click Submit now. Nothing is sent until you confirm.";
+              actions.hidden = false;
+            } else {
+              finish("Check the password rules and clear the password fields. Your change is still pending.");
+            }
           } else finish(result.result ? "Filled. Review before signing in." : "No supported login form found.");
         } catch { finish("Page changed. Reopen Cifra."); }
         return;
@@ -180,4 +240,36 @@ async function lookup(resume) {
   } catch { finish("Native host unavailable."); }
   finally { field.value = ""; }
 }
+submitChangeButton.onclick = async () => {
+  if (!filledChange || !target || !originUrl) return;
+  actions.hidden = true;
+  statusLine.textContent = "Submitting\u2026";
+  try {
+    const [result] = await chrome.scripting.executeScript({ target, func: submitChangeForm, args: [originUrl] });
+    const outcome = result?.result;
+    if (outcome === "captcha" || outcome === "2fa") {
+      filledChange = true;
+      actions.hidden = false;
+      statusLine.textContent = outcome === "captcha"
+        ? "Captcha detected. Solve it and submit on the site yourself."
+        : "Verification code required. Enter it and submit on the site yourself.";
+    } else if (outcome === "invalid") {
+      finish("The form changed or is incomplete. Review the site and submit manually; your change is still pending.");
+    } else {
+      finish("Submitted. Wait for the site to confirm the change, then confirm in Cifra desktop.");
+    }
+  } catch {
+    finish("Submitted. Wait for the site to confirm the change, then confirm in Cifra desktop.");
+  }
+};
+
+cancelChangeButton.onclick = async () => {
+  if (target && originUrl) {
+    try {
+      await chrome.scripting.executeScript({ target, func: clearChangeForm, args: [originUrl] });
+    } catch {}
+  }
+  finish("Canceled. The form was cleared; nothing was submitted. Your change is still pending.");
+};
+
 start().catch(() => finish("Open a regular HTTPS page to use Cifra."));

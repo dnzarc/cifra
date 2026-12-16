@@ -10,7 +10,7 @@ no server, no account. Rust core + CLI + Tauri v2 desktop UI. Tagline:
 "Local-first encrypted password vault with honest auditing."
 
 - Repo: local git checkout, branch `main`
-- Workspace version 0.2.1, Rust 2021, cargo 1.100, MSVC toolchain
+- Workspace version 0.2.2, Rust 2021, cargo 1.100, MSVC toolchain
 - Non-goals: cloud sync, telemetry, anything that sends vault data off the machine
 
 ## 2. Current status (2026-12-16)
@@ -20,7 +20,7 @@ Built and working:
 - Phase 2 — Tauri v2 desktop UI (vanilla HTML/CSS/JS, no frontend build step)
 
 Phase 3: MV3 extension and native host. Manual autofill verified in Brave on Windows.
-Phase 4 is in progress. Local password history and restore are implemented. Assisted change forms are implemented. Remote submission is manual.
+Phase 4 is in progress. Local password history and restore are implemented. Assisted change forms are implemented. The extension popup can explicitly submit a filled change form (Submit now) with captcha/2FA guards; desktop confirmation remains manual.
 
 Public repo: https://github.com/dnzarc/cifra (branch `main`). Pre-release `v0.2.0-alpha.1` ships a Windows x64 zip: cifra.exe, cifra-app.exe, cifra-host.exe, register-chrome.ps1, extension/, README.md, LICENSE, INSTALL.txt, SHA256SUMS.txt. Unsigned binaries; alpha only. Personal paths and the author email in git history were scrubbed for public release.
 
@@ -152,7 +152,7 @@ prompts for the new password twice and enforces 12+ chars).
   persist the path after success. UI Browse button uses native dialogs.
 - Installer: `npx --yes @tauri-apps/cli@2 build --bundles nsis` from crates/app
   (use the LTO=false env workaround; build workspace release first so the
-  resource exes exist). Output target/release/bundle/nsis/Cifra_0.2.1_x64-setup.exe.
+  resource exes exist). Output target/release/bundle/nsis/Cifra_0.2.2_x64-setup.exe.
   NSIS installs per-user to %LOCALAPPDATA%\Cifra, creates shortcuts, copies
   cifra.exe/cifra-host.exe/extension. `installer-hooks.nsh` runs
   `cifra-host.exe --register` post-install and `--unregister` pre-uninstall.
@@ -202,8 +202,8 @@ Build the installer (run inside crates\app):
 npx --yes @tauri-apps/cli@2 build --bundles nsis
 ~~~
 
-Output: target/release/bundle/nsis/Cifra_0.2.1_x64-setup.exe. Silent install test:
-`Cifra_0.2.1_x64-setup.exe /S`, uninstall via
+Output: target/release/bundle/nsis/Cifra_0.2.2_x64-setup.exe. Silent install test:
+`Cifra_0.2.2_x64-setup.exe /S`, uninstall via
 `%LOCALAPPDATA%\Cifra\uninstall.exe /S` (wait for the relaunched uninstaller).
 The installer registers the native host in HKCU and must leave vaults/config alone.
 
@@ -278,7 +278,8 @@ Deployment on this machine:
 ## 10. Verify playbook
 
 1. `cargo fmt --all && cargo clippy --workspace --all-targets && cargo test --workspace`
-   Expect: no warnings, 23 passing Rust tests.
+   Expect: no warnings, 25 passing Rust tests (17 core + 1 config + 3 app + 4 host),
+   plus `node --test tests/autofill.cjs` (10 tests) and `node tests/browser.cjs`.
 2. UI without Tauri: open crates/app/ui/index.html in a browser, master password
    "demo" -> list/detail/reveal/generate/save/edit/delete/lock, Audit tab ->
    "Check breaches online" (mock). Console must stay error-free.
@@ -333,17 +334,27 @@ Phase 4 — automated rotation recipes
   Only confirm replaces the password. Normal login still uses the current value.
   Native labels optionally carry a third true flag; {change:index} requests
   current and pending values only for that origin. changeForm in popup.js
-  inspects and rechecks the target document. No auto-submit or success detection.
-  Keep all writers current and avoid concurrent edits from multiple processes.
+  inspects and rechecks the target document and fills it (identical values may
+  be refilled). After a successful fill the popup shows #actions with
+  #submit-change and #cancel-change. submitChangeForm revalidates fields, same
+  origin POST, no formaction/formmethod, no non-_self target and calls
+  form.requestSubmit(); it returns "captcha" or "2fa" when visible
+  [class*="captcha" i]/iframe captcha or input[autocomplete="one-time-code"]
+  elements are present, and never submits in those cases. clearChangeForm wipes
+  the filled fields on cancel. No success detection or auto-confirm yet; the
+  desktop confirm step stays manual. Keep all writers current and avoid
+  concurrent edits from multiple processes.
 - extension/routes.json is the shared exact-host directory. Rebuild the app
   and reload Brave after changes. crates/app/src/navigation.rs resolves the
   record server-side in Rust and starts Brave with a sanitized HTTPS URL.
   extension/navigation.js additionally discovers visible same-origin links.
   The standard fallback can return 404. Do not probe stored sites in bulk.
-  Test with node tests/navigation.cjs. Never broaden credential matching
-  to the additional hosts listed for navigation.
-- Future site rotation must respect the no-network rule. No website password
-  changes are implemented. Never treat a local restore as a remote rollback.
+  For change submission, use the explicit popup Submit now flow only; do not
+  auto-submit login forms or add bulk site probing. Test with node tests/navigation.cjs.
+  Never broaden credential matching to the additional hosts listed for navigation.
+- Future site rotation must respect the no-network rule. Explicit Submit now in
+  the extension popup is the only website submission path; no automated/bulk
+  rotation recipes exist yet. Never treat a local restore as a remote rollback.
 
 Backlog ideas (not committed)
 - CLI export (CSV/JSON) and audit --top N / summary.

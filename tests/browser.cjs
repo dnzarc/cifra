@@ -120,13 +120,22 @@ async function run(){
     await page.setContent('<form method="post"><input type="password" autocomplete="current-password"><input type="password" autocomplete="new-password"><input type="password" autocomplete="new-password"></form>');
     await popup.reload();
     await popup.getByText(/Fill change form/).click();
-    await popup.getByText(/After success/).waitFor();
+    await popup.getByText(/Change form filled/).waitFor();
     assert.ok(await page.locator('input').first().inputValue()===value);
     assert.ok(await page.evaluate(()=>{
       const [a,b,c]=document.querySelectorAll("input");
       return b.value.length===24 && b.value===c.value && a.value!==b.value;
     }));
-    console.log('Prepared change filled without submission');
+    assert.equal(page.url(),'https://login.test/');
+    await popup.locator('#cancel-change').click();
+    await popup.getByText(/Canceled/).waitFor();
+    assert.ok(await page.evaluate(()=>[...document.querySelectorAll("input")].every(el=>!el.value)));
+    await popup.reload();
+    await popup.getByText(/Fill change form/).click();
+    await popup.getByText(/Change form filled/).waitFor();
+    await popup.locator('#submit-change').click();
+    await popup.getByText(/Submitted\./).waitFor();
+    console.log('Prepared change filled, canceled and explicitly submitted');
     await page.reload();
     await popup.click('#lock');
     await popup.getByText('Locked.').waitFor();

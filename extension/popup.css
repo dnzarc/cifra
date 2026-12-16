@@ -18,3 +18,8 @@ button:focus-visible,input:focus-visible{outline:3px solid #9865cd;outline-offse
 #destination,[role=status]{display:block;font-size:12px;color:#685e6c;margin:9px 0 0}
 #settings{margin-top:14px}
 #destination{text-align:center;font-size:11px;user-select:text}
+
+#actions{display:flex;gap:8px;margin-top:10px}
+#actions button{margin-top:0;flex:1}
+#cancel-change{background:transparent;border-color:#d6cfd6}
+#cancel-change:hover{background:#eee6f8}
