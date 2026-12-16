@@ -1,0 +1,183 @@
+const form = document.querySelector("form");
+const field = document.querySelector("input");
+const choices = document.querySelector("#choices");
+const statusLine = document.querySelector("[role=status]");
+let target, originUrl, port, timer;
+
+function finish(message) {
+  clearTimeout(timer);
+  port?.disconnect();
+  port = null;
+  choices.replaceChildren();
+  field.value = "";
+  form.hidden = true;
+  statusLine.textContent = message;
+}
+
+async function start() {
+  const [tab] = await chrome.tabs.query({active:true, currentWindow:true});
+  const [page] = await chrome.scripting.executeScript({
+    target:{tabId:tab.id}, func:() => location.origin
+  });
+  const url = new URL(tab.url);
+  if (url.protocol !== "https:" || page.result !== url.origin || !page.documentId) throw Error();
+  target = {tabId:tab.id, documentIds:[page.documentId]};
+  originUrl = url.origin;
+  document.querySelector("#site").textContent = originUrl;
+  setupNavigation(target, originUrl).catch(() => {});
+  const status = await chrome.runtime.sendMessage({type:"status"}).catch(() => null);
+  if (status?.until > Date.now()) return lookup(true);
+  form.hidden = false;
+  field.focus();
+}
+
+function fill(site, username, password) {
+  if (window !== window.top || location.origin !== site || location.protocol !== "https:") return false;
+  const visible = el => !el.disabled && !el.readOnly && el.getClientRects().length &&
+    getComputedStyle(el).visibility === "visible";
+  const passwords = [...document.querySelectorAll('input[type=password]')].filter(visible);
+  const [pass] = passwords;
+  if (passwords.length !== 1 || !pass.form || pass.autocomplete.includes("new-password")) return false;
+  const form = pass.form;
+  if (new URL(form.action).origin !== site || form.method !== "post" ||
+      form.querySelector("[formaction],[formmethod]")) return false;
+  const users = [...form.querySelectorAll("input")].filter(el =>
+    el.form === form && ["email","text"].includes(el.type) && visible(el));
+  if (users.length > 1) return false;
+  if (users.length) users[0].value = username;
+  pass.value = password;
+  for (const el of [...users, pass]) {
+    el.dispatchEvent(new Event("input", {bubbles:true}));
+    el.dispatchEvent(new Event("change", {bubbles:true}));
+  }
+  return pass.value === password;
+}
+
+// Runs in the top document twice: inspect, then revalidate before filling.
+function changeForm(site, current, next) {
+  if (window !== window.top || location.protocol !== "https:" || location.origin !== site) return false;
+  const fields = [...document.querySelectorAll('input[type=password]')];
+  if (fields.length < 2 || fields.length > 3) return false;
+  const form = fields[0].form;
+  if (!form || form.method !== "post" || new URL(form.action).origin !== site ||
+      [...form.elements].some(el => el.hasAttribute("formaction") || el.hasAttribute("formmethod"))) return false;
+  if (!fields.every(el => el.form === form && !el.matches(":disabled") && !el.readOnly &&
+      el.getClientRects().length && getComputedStyle(el).visibility === "visible" &&
+      !el.closest("[hidden],[inert],[aria-hidden=true]"))) return false;
+  const old = fields.filter(el => el.autocomplete === "current-password");
+  const fresh = fields.filter(el => el.autocomplete === "new-password");
+  if (old.length !== 1 || fresh.length !== fields.length - 1) return false;
+  if (next === undefined) return true;
+  const values = fields.map(el => el === old[0] ? current : next);
+  if (fields.some((el,i) => el.value || (el.maxLength >= 0 && values[i].length > el.maxLength) ||
+      values[i].length < el.minLength)) return false;
+  fields.forEach((el,i) => { el.value = values[i]; });
+  if (fields.some(el => !el.validity.valid)) {
+    fields.forEach(el => { el.value = ""; });
+    return false;
+  }
+  for (const el of fields) {
+    el.dispatchEvent(new Event("input",{bubbles:true}));
+    el.dispatchEvent(new Event("change",{bubbles:true}));
+  }
+  return fields.every((el,i) => el.isConnected && el.value === values[i]);
+}
+
+const lockButton = document.querySelector("#lock");
+let sessionTimer;
+function showLock(until) {
+  lockButton.hidden = false;
+  lockButton.textContent = "Lock now (until " + new Date(until).toLocaleTimeString() + ")";
+  clearTimeout(sessionTimer);
+  sessionTimer = setTimeout(() => {
+    lockButton.hidden = true;
+    finish("Session expired.");
+  }, Math.max(0, until - Date.now()));
+}
+
+lockButton.onclick = async () => {
+  await chrome.runtime.sendMessage({type:"lock"});
+  clearTimeout(sessionTimer);
+  lockButton.hidden = true;
+  finish("Locked.");
+};
+
+form.onsubmit = event => {
+  event.preventDefault();
+  lookup(false);
+};
+
+async function lookup(resume) {
+  form.hidden = true;
+  statusLine.textContent = "Opening local vault...";
+  const keep = resume || document.querySelector("#keep").checked;
+  const failure = "Check the host, vault path and master password. Reopen to retry.";
+  const send = async msg => {
+    try {
+      const response = await chrome.runtime.sendMessage(msg);
+      if (!response?.data || response.until <= Date.now()) throw Error();
+      showLock(response.until);
+      return response.data;
+    } catch {
+      finish(failure);
+      return null;
+    }
+  };
+  try {
+    let selected = false, received = false, changing = false;
+    timer = setTimeout(() => finish("Selection expired. Reopen Cifra."), 60000);
+    async function receive(data) {
+      if (!data) return;
+      if (selected) {
+        received = true;
+        clearTimeout(timer);
+        try {
+          const [result] = await chrome.scripting.executeScript({target, func:changing ? changeForm : fill, args:[originUrl,...data]});
+          if (changing) {
+            finish(result.result ? "Review and submit on the site. After success, confirm in Cifra desktop." :
+              "Check the password rules and clear the password fields. Your change is still pending.");
+          } else finish(result.result ? "Filled. Review before signing in." : "No supported login form found.");
+        } catch { finish("Page changed. Reopen Cifra."); }
+        return;
+      }
+      if (!data.length) return finish("No matching logins.");
+      statusLine.textContent = "Choose a login to fill.";
+      if (data.some(row => row[2])) {
+        try {
+          const [check] = await chrome.scripting.executeScript({target,func:changeForm,args:[originUrl]});
+          changing = check.result === true;
+        } catch { return finish("Page changed. Reopen Cifra."); }
+        if (changing) statusLine.textContent = "Choose the signed-in account. Cifra fills the current and prepared passwords.";
+      }
+      data.forEach(([title, user, pending], index) => {
+        if (changing && !pending) return;
+        const button = document.createElement("button");
+        button.textContent = [title, user].filter(Boolean).join(" \u00b7 ") || "Login " + (index+1);
+        if (changing) button.textContent = "Fill change form · " + button.textContent;
+        button.onclick = async () => {
+          selected = true;
+          choices.replaceChildren();
+          const pick = changing ? {change:index} : index;
+          if (keep) await receive(await send({type:"pick",index:pick}));
+          else port.postMessage(pick);
+        };
+        choices.append(button);
+      });
+    }
+    if (keep) {
+      const result = send({type:resume ? "lookup" : "open", origin:originUrl,password:field.value});
+      field.value = "";
+      await receive(await result);
+    } else {
+      port = chrome.runtime.connectNative("dev.cifra.host");
+      port.onDisconnect.addListener(() => {
+        void chrome.runtime.lastError;
+        if (!received && port) finish(failure);
+      });
+      port.onMessage.addListener(receive);
+      port.postMessage({origin:originUrl, password:field.value});
+    }
+  } catch { finish("Native host unavailable."); }
+  finally { field.value = ""; }
+}
+start().catch(() => finish("Open a regular HTTPS page to use Cifra."));

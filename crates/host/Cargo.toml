@@ -1,0 +1,15 @@
+[package]
+name = "cifra-host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+cifra-core = { path = "../core" }
+serde.workspace = true
+serde_json.workspace = true
+zeroize.workspace = true
+url = "2"
+
+[dev-dependencies]
+tempfile = "3"

@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod idle;
+mod navigation;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -14,14 +16,14 @@ use tauri::State;
 
 struct AppState {
     path: Mutex<PathBuf>,
-    unlocked: Mutex<Option<Unlocked>>,
+    unlocked: idle::IdleVault<Unlocked>,
 }
 
 impl AppState {
     fn new() -> Self {
         Self {
             path: Mutex::new(default_vault_path()),
-            unlocked: Mutex::new(None),
+            unlocked: idle::IdleVault::new(),
         }
     }
 }
@@ -41,8 +43,9 @@ fn with_vault<T>(
     state: &State<AppState>,
     f: impl FnOnce(&Unlocked) -> Result<T, String>,
 ) -> Result<T, String> {
-    let guard = state.unlocked.lock().map_err(|_| busy())?;
+    let guard = state.unlocked.lock()?;
     let unlocked = guard
+        .value
         .as_ref()
         .ok_or_else(|| "the vault is locked".to_string())?;
     f(unlocked)
@@ -60,7 +63,7 @@ fn info_for(state: &AppState) -> VaultInfo {
     let unlocked = state
         .unlocked
         .lock()
-        .map(|guard| guard.is_some())
+        .map(|guard| guard.value.is_some())
         .unwrap_or(false);
     VaultInfo {
         exists: path.exists(),
@@ -71,6 +74,9 @@ fn info_for(state: &AppState) -> VaultInfo {
 
 #[derive(Serialize)]
 struct ItemView {
+    change_page: Option<navigation::Destination>,
+    pending: bool,
+    history_dates: Vec<u64>,
     id: String,
     short_id: String,
     title: String,
@@ -83,6 +89,9 @@ impl ItemView {
     fn from_item(item: &Item) -> Self {
         Self {
             id: item.id.clone(),
+            change_page: navigation::resolve(&item.url),
+            pending: item.pending_password().is_some(),
+            history_dates: item.history_dates(),
             short_id: item.short_id().to_string(),
             title: item.title.clone(),
             username: item.username.clone(),
@@ -130,7 +139,11 @@ fn vault_info(state: State<AppState>) -> VaultInfo {
 }
 
 #[tauri::command]
-fn unlock(state: State<AppState>, password: String, path: Option<String>) -> Result<VaultInfo, String> {
+fn unlock(
+    state: State<AppState>,
+    password: String,
+    path: Option<String>,
+) -> Result<VaultInfo, String> {
     if let Some(path) = path {
         let trimmed = path.trim();
         if trimmed.is_empty() {
@@ -140,7 +153,7 @@ fn unlock(state: State<AppState>, password: String, path: Option<String>) -> Res
     }
     let path = state.path.lock().map_err(|_| busy())?.clone();
     let unlocked = store::open(&path, &password).map_err(|error| error.to_string())?;
-    *state.unlocked.lock().map_err(|_| busy())? = Some(unlocked);
+    state.unlocked.lock()?.begin(unlocked);
     Ok(info_for(&state))
 }
 
@@ -163,14 +176,19 @@ fn create_vault(
     let path = state.path.lock().map_err(|_| busy())?.clone();
     store::init(&path, &password).map_err(|error| error.to_string())?;
     let unlocked = store::open(&path, &password).map_err(|error| error.to_string())?;
-    *state.unlocked.lock().map_err(|_| busy())? = Some(unlocked);
+    state.unlocked.lock()?.begin(unlocked);
     Ok(info_for(&state))
+}
+
+#[tauri::command]
+fn desktop_activity(state: State<AppState>, minutes: u64) -> Result<bool, String> {
+    Ok(state.unlocked.lock()?.activity(minutes))
 }
 
 #[tauri::command]
 fn lock(state: State<AppState>) {
     if let Ok(mut guard) = state.unlocked.lock() {
-        *guard = None;
+        guard.value = None;
     }
 }
 
@@ -189,7 +207,10 @@ fn list_items(state: State<AppState>) -> Result<Vec<ItemView>, String> {
 #[tauri::command]
 fn reveal(state: State<AppState>, id: String) -> Result<String, String> {
     with_vault(&state, |unlocked| {
-        let item = unlocked.vault.find(&id).map_err(|error| error.to_string())?;
+        let item = unlocked
+            .vault
+            .find(&id)
+            .map_err(|error| error.to_string())?;
         Ok(item.password.clone())
     })
 }
@@ -205,57 +226,133 @@ fn update_item(
     password: Option<String>,
 ) -> Result<ItemView, String> {
     let path = state.path.lock().map_err(|_| busy())?.clone();
-    let mut guard = state.unlocked.lock().map_err(|_| busy())?;
+    let mut guard = state.unlocked.lock()?;
     let unlocked = guard
+        .value
         .as_mut()
         .ok_or_else(|| "the vault is locked".to_string())?;
 
-    let item = unlocked
+    unlocked
+        .edit_item(&path, &id, |item| {
+            if item.pending_password().is_some() {
+                return Err(cifra_core::Error::Invalid(
+                    "Resolve the pending change first".into(),
+                ));
+            }
+            if let Some(value) = title {
+                item.title = value;
+            }
+            if let Some(value) = username {
+                item.username = value;
+            }
+            if let Some(value) = url {
+                item.url = value;
+            }
+            if let Some(value) = note {
+                item.note = value;
+            }
+            if let Some(secret) = password {
+                if secret.is_empty() {
+                    return Err(cifra_core::Error::Invalid(
+                        "password cannot be empty".into(),
+                    ));
+                }
+                item.set_password(secret);
+            }
+
+            Ok(())
+        })
+        .map_err(|e| e.to_string())?;
+    unlocked
         .vault
-        .find_mut(&id)
-        .map_err(|error| error.to_string())?;
+        .find(&id)
+        .map(ItemView::from_item)
+        .map_err(|e| e.to_string())
+}
 
-    if let Some(value) = title {
-        item.title = value;
+#[tauri::command]
+fn password_change(
+    state: State<AppState>,
+    id: String,
+    action: String,
+    length: Option<usize>,
+    symbols: Option<bool>,
+) -> Result<ItemView, String> {
+    let path = state.path.lock().map_err(|_| busy())?.clone();
+    let mut guard = state.unlocked.lock()?;
+    let unlocked = guard
+        .value
+        .as_mut()
+        .ok_or_else(|| "the vault is locked".to_string())?;
+    if action == "copy" {
+        let item = unlocked.vault.find(&id).map_err(|e| e.to_string())?;
+        let next = item.pending_password().ok_or("No pending change")?;
+        copy_to_clipboard(next.to_owned(), 20)?;
+    } else {
+        unlocked
+            .edit_item(&path, &id, |item| match action.as_str() {
+                "prepare" => item.prepare_change(length.unwrap_or(24), symbols.unwrap_or(true)),
+                "confirm" => item.resolve_change(true),
+                "discard" => item.resolve_change(false),
+                _ => Err(cifra_core::Error::Invalid("Unknown change action".into())),
+            })
+            .map_err(|e| e.to_string())?;
     }
-    if let Some(value) = username {
-        item.username = value;
-    }
-    if let Some(value) = url {
-        item.url = value;
-    }
-    if let Some(value) = note {
-        item.note = value;
-    }
-    if let Some(secret) = password {
-        if secret.is_empty() {
-            return Err("password cannot be empty".to_string());
-        }
-        item.set_password(secret);
-    }
+    unlocked
+        .vault
+        .find(&id)
+        .map(ItemView::from_item)
+        .map_err(|e| e.to_string())
+}
 
-    let view = ItemView::from_item(item);
-    unlocked.save(&path).map_err(|error| error.to_string())?;
-    Ok(view)
+#[tauri::command]
+fn restore_password(state: State<AppState>, id: String, index: usize) -> Result<ItemView, String> {
+    let path = state.path.lock().map_err(|_| busy())?.clone();
+    let mut guard = state.unlocked.lock()?;
+    let unlocked = guard
+        .value
+        .as_mut()
+        .ok_or_else(|| "the vault is locked".to_string())?;
+    unlocked
+        .edit_item(&path, &id, |item| item.restore_password(index))
+        .map_err(|e| e.to_string())?;
+    unlocked
+        .vault
+        .find(&id)
+        .map(ItemView::from_item)
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 fn delete_item(state: State<AppState>, id: String) -> Result<(), String> {
     let path = state.path.lock().map_err(|_| busy())?.clone();
-    let mut guard = state.unlocked.lock().map_err(|_| busy())?;
+    let mut guard = state.unlocked.lock()?;
     let unlocked = guard
+        .value
         .as_mut()
         .ok_or_else(|| "the vault is locked".to_string())?;
 
-    unlocked.vault.remove(&id).map_err(|error| error.to_string())?;
-    unlocked.save(&path).map_err(|error| error.to_string())?;
+    let index = unlocked
+        .vault
+        .items
+        .iter()
+        .position(|i| i.id == id)
+        .ok_or("Entry not found")?;
+    let removed = unlocked.vault.items.remove(index);
+    if let Err(error) = unlocked.save(&path) {
+        unlocked.vault.items.insert(index, removed);
+        return Err(error.to_string());
+    }
     Ok(())
 }
 
 #[tauri::command]
 fn copy_password(state: State<AppState>, id: String, clear_after: u64) -> Result<(), String> {
     let password = with_vault(&state, |unlocked| {
-        let item = unlocked.vault.find(&id).map_err(|error| error.to_string())?;
+        let item = unlocked
+            .vault
+            .find(&id)
+            .map_err(|error| error.to_string())?;
         Ok(item.password.clone())
     })?;
     copy_to_clipboard(password, clear_after)
@@ -343,12 +440,16 @@ fn main() {
         .manage(AppState::new())
         .invoke_handler(tauri::generate_handler![
             vault_info,
+            desktop_activity,
             unlock,
             create_vault,
             lock,
             list_items,
             reveal,
             update_item,
+            navigation::open_change_page,
+            password_change,
+            restore_password,
             delete_item,
             copy_password,
             copy_text,

@@ -189,3 +189,146 @@ fn update_persists_changes() {
     assert_eq!(item.title, "GitHub Work");
     assert_eq!(item.password, "new-secret");
 }
+
+#[test]
+fn bounded_history_and_legacy_restore() {
+    let mut item = Item::new("test", "", "0", "", "");
+    let legacy = serde_json::to_value(&item).unwrap();
+    assert!(legacy.get("history").is_none());
+    item = serde_json::from_value(legacy).unwrap();
+    for n in 1..=7 {
+        item.set_password(n.to_string());
+    }
+    item.set_password("7");
+    assert_eq!(item.history_dates().len(), 5);
+    assert!(item.restore_password(5).is_err());
+    item.restore_password(4).unwrap();
+    assert!(item.password == "2");
+    item.restore_password(0).unwrap();
+    assert!(item.password == "7");
+}
+
+#[test]
+fn history_persists_and_failed_edits_roll_back() {
+    let (dir, path) = temp_vault();
+    let key = cifra_core::generate::password(24, true);
+    store::init(&path, &key).unwrap();
+    let mut v = store::open(&path, &key).unwrap();
+    let first = cifra_core::generate::password(24, true);
+    let second = cifra_core::generate::password(24, true);
+    let item = Item::new("test", "", &first, "", "");
+    let id = item.id.clone();
+    v.vault.items.push(item);
+    v.edit_item(&path, &id, |i| {
+        i.set_password(&second);
+        Ok(())
+    })
+    .unwrap();
+    let raw = std::fs::read_to_string(&path).unwrap();
+    assert!(!raw.contains(&first) && !raw.contains(&second));
+    let mut v = store::open(&path, &key).unwrap();
+    assert!(v
+        .edit_item(&dir.path().join("missing/test.vault"), &id, |i| i
+            .restore_password(0))
+        .is_err());
+    assert!(v.vault.find(&id).unwrap().password == second);
+    v.edit_item(&path, &id, |i| i.restore_password(0)).unwrap();
+    assert!(
+        store::open(&path, &key)
+            .unwrap()
+            .vault
+            .find(&id)
+            .unwrap()
+            .password
+            == first
+    );
+}
+
+#[test]
+fn pending_change_survives_reopen_and_resolves_atomically() {
+    let (dir, path) = temp_vault();
+    let key = cifra_core::generate::password(24, true);
+    let first = cifra_core::generate::password(24, true);
+    store::init(&path, &key).unwrap();
+    let mut v = store::open(&path, &key).unwrap();
+    let item = Item::new("site", "", &first, "", "");
+    let id = item.id.clone();
+    v.vault.items.push(item);
+    v.edit_item(&path, &id, |item| item.prepare_change(24, true))
+        .unwrap();
+    let next = v.vault.items[0].pending_password().unwrap().to_owned();
+    assert!(!std::fs::read_to_string(&path).unwrap().contains(&next));
+    drop(v);
+    let mut v = store::open(&path, &key).unwrap();
+    assert!(v.vault.items[0].prepare_change(24, true).is_err());
+    assert!(v
+        .edit_item(&dir.path().join("missing/f.vault"), &id, |i| i
+            .resolve_change(true))
+        .is_err());
+    assert!(
+        v.vault.items[0].password == first
+            && v.vault.items[0].pending_password() == Some(next.as_str())
+    );
+    v.edit_item(&path, &id, |i| i.resolve_change(true)).unwrap();
+    let mut v = store::open(&path, &key).unwrap();
+    let item = &mut v.vault.items[0];
+    assert!(item.password == next && item.pending_password().is_none());
+    assert!(item.resolve_change(true).is_err());
+    item.restore_password(0).unwrap();
+    assert!(item.password == first);
+    item.prepare_change(16, false).unwrap();
+    item.resolve_change(false).unwrap();
+    assert!(item.password == first && item.pending_password().is_none());
+}
+
+#[test]
+fn encrypted_backup_restores_previous_revision_and_rekeys() {
+    let (_dir, path) = temp_vault();
+    let bak = path.with_extension("vault.bak");
+    let key = cifra_core::generate::password(24, true);
+    let next = cifra_core::generate::password(24, true);
+    store::init(&path, &key).unwrap();
+    assert!(!bak.exists());
+    let mut v = store::open(&path, &key).unwrap();
+    v.vault.items.push(Item::new(
+        "private title",
+        "",
+        cifra_core::generate::password(24, true),
+        "",
+        "",
+    ));
+    v.save(&path).unwrap();
+    assert!(store::open(&bak, &key).unwrap().vault.items.is_empty());
+    v.vault.items[0].title = "latest".into();
+    v.save(&path).unwrap();
+    assert!(!std::fs::read_to_string(&bak)
+        .unwrap()
+        .contains("private title"));
+    assert_eq!(
+        store::open(&bak, &key).unwrap().vault.items[0].title,
+        "private title"
+    );
+    store::change_password(&path, &key, &next).unwrap();
+    assert!(store::open(&bak, &key).is_err());
+    assert_eq!(
+        store::open(&bak, &next).unwrap().vault.items[0].title,
+        "latest"
+    );
+}
+
+#[test]
+fn backup_collision_and_stale_writes_fail_closed() {
+    let (_dir, path) = temp_vault();
+    let key = cifra_core::generate::password(24, true);
+    store::init(&path, &key).unwrap();
+    let mut first = store::open(&path, &key).unwrap();
+    let mut second = store::open(&path, &key).unwrap();
+    first.save(&path).unwrap();
+    assert!(second.save(&path).is_err());
+    let bak = path.with_extension("vault.bak");
+    let existing = std::fs::read(&path).unwrap();
+    std::fs::write(&bak, b"unrelated").unwrap();
+    assert!(first.save(&path).is_err());
+    assert!(std::fs::read(&path).unwrap() == existing);
+    assert_eq!(std::fs::read(&bak).unwrap(), b"unrelated");
+}

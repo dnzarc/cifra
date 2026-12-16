@@ -2,7 +2,13 @@
   "use strict";
 
   var hasTauri = typeof window.__TAURI__ !== "undefined";
-  var invoke = hasTauri ? window.__TAURI__.core.invoke : mockInvoke;
+  var dispatch = hasTauri ? window.__TAURI__.core.invoke : mockInvoke;
+  async function invoke(command, args) {
+    const epoch = generation;
+    const result = await dispatch(command, args);
+    if (epoch !== generation) throw new Error("Session ended");
+    return result;
+  }
 
   function $(id) { return document.getElementById(id); }
   function on(id, event, handler) { $(id).addEventListener(event, handler); }
@@ -37,19 +43,27 @@
   ];
 
   function mockView(item) {
-    return { id: item.id, short_id: item.short_id, title: item.title, username: item.username, url: item.url, note: item.note };
+    var change_page = null;
+    try {
+      var site = new URL(item.url);
+      if (site.protocol === "https:") change_page = {kind:"standard",url:site.origin + "/.well-known/change-password"};
+    } catch {}
+    if (item.url === "https://github.com") change_page = {kind:"security",url:"https://github.com/settings/security"};
+    if (item.url === "https://accounts.google.com") change_page = {kind:"password",url:"https://myaccount.google.com/signinoptions/password"};
+    return { change_page:change_page, pending: !!item.pending, history_dates: (item.history || []).map(v => v.date), id: item.id, short_id: item.short_id, title: item.title, username: item.username, url: item.url, note: item.note };
   }
 
   async function mockInvoke(cmd, args) {
     args = args || {};
     await new Promise(function (resolve) { setTimeout(resolve, 50); });
 
+    if (cmd === "desktop_activity") return true;
     if (cmd === "vault_info") {
-      return { path: "C:\\Users\\you\\Documents\\vaults\\my.vault", exists: true, unlocked: false };
+      return { path: "C:\\Vaults\\Personal.vault", exists: true, unlocked: false };
     }
     if (cmd === "unlock") {
       if (args.password !== "demo") throw new Error("wrong master password or corrupted vault");
-      return { path: "C:\\Users\\you\\Documents\\vaults\\my.vault", exists: true, unlocked: true };
+      return { path: "C:\\Vaults\\Personal.vault", exists: true, unlocked: true };
     }
     if (cmd === "create_vault") return { path: args.path || "", exists: true, unlocked: true };
     if (cmd === "lock") return null;
@@ -59,14 +73,39 @@
       if (!found) throw new Error("no item matching '" + args.id + "'");
       return found.password;
     }
-    if (cmd === "update_item") {
+    if (cmd === "open_change_page") {
+      toast("Demo only. No website opened.");
+      return;
+    }
+    if (cmd === "password_change") {
+      var entry = mockItems.find(i => i.id === args.id);
+      if (args.action === "prepare") entry.pending = await mockInvoke("generate_password", args);
+      if (args.action === "copy") await mockInvoke("copy_text", {text:entry.pending});
+      if (args.action === "discard") entry.pending = null;
+      if (args.action === "confirm") {
+        var next = entry.pending;
+        entry.pending = null;
+        return mockInvoke("update_item", {id:args.id,password:next});
+      }
+      return mockView(entry);
+    }
+    if (cmd === "update_item" || cmd === "restore_password") {
       var target = mockItems.find(function (item) { return item.id === args.id; });
       if (!target) throw new Error("no item matching '" + args.id + "'");
       if (args.title !== undefined && args.title !== null) target.title = args.title;
       if (args.username !== undefined && args.username !== null) target.username = args.username;
       if (args.url !== undefined && args.url !== null) target.url = args.url;
       if (args.note !== undefined && args.note !== null) target.note = args.note;
-      if (args.password !== undefined && args.password !== null && args.password !== "") target.password = args.password;
+      target.history = target.history || [];
+      if (cmd === "restore_password") {
+        if (!target.history[args.index]) throw new Error("Unknown password version");
+        args.password = target.history.splice(args.index, 1)[0].password;
+      }
+      if (args.password && args.password !== target.password) {
+        target.history.unshift({ date: Math.floor(Date.now() / 1000), password: target.password });
+        target.history.length = Math.min(5, target.history.length);
+        target.password = args.password;
+      }
       return mockView(target);
     }
     if (cmd === "delete_item") {
@@ -148,6 +187,8 @@
   }
 
   function resetLockScreen() {
+    $("lock-title").textContent = "Welcome back";
+    document.querySelector(".intro").textContent = "Unlock your local vault to continue.";
     state.mode = "unlock";
     $("create-vault-btn").hidden = false;
     $("confirm-field").hidden = true;
@@ -160,6 +201,8 @@
   }
 
   on("create-vault-btn", "click", function () {
+    $("lock-title").textContent = "New vault";
+    document.querySelector(".intro").textContent = "Choose a file location and a strong master password.";
     state.mode = "create";
     $("create-vault-btn").hidden = true;
     $("confirm-field").hidden = false;
@@ -189,7 +232,7 @@
       } else {
         info = await invoke("unlock", { password: password, path: path || null });
       }
-      if (info && info.path) { $("vault-name").textContent = info.path; }
+      if (info && info.path) { showVaultName(info.path); }
       await enterApp();
     } catch (error) {
       showLockError(messageOf(error));
@@ -200,13 +243,53 @@
 
   // ---------- App shell ----------
 
+  let lastInput = 0, lastSync = 0, generation = 0;
+  const idleChoice = $("idle-minutes");
+  try {
+    const saved = localStorage.getItem("cifra.idleMinutes");
+    if (["1","5","15"].includes(saved)) idleChoice.value = saved;
+  } catch {}
+  function checkExpiry() {
+    if ($("app").hidden) return true;
+    if (Date.now() - lastInput < Number(idleChoice.value)*60000) return false;
+    $("lock-btn").click();
+    return true;
+  }
+  function syncActivity() {
+    const token = generation;
+    lastSync = Date.now();
+    invoke("desktop_activity",{minutes:Number(idleChoice.value)}).catch(()=>false).then(ok=>{
+      if (!ok && generation === token && !$("app").hidden) $("lock-btn").click();
+    });
+  }
+  function activity(event) {
+    if (!event.isTrusted || checkExpiry()) return;
+    lastInput = Date.now();
+    if (lastInput - lastSync >= 1000) syncActivity();
+  }
+  for (const name of ["keydown","pointerdown","pointermove","wheel"]) {
+    document.addEventListener(name,activity,{capture:true,passive:true});
+  }
+  idleChoice.onchange = () => {
+    try { localStorage.setItem("cifra.idleMinutes",idleChoice.value); } catch {}
+    if (!$("app").hidden) syncActivity();
+  };
+  setInterval(checkExpiry,1000);
+  window.addEventListener("focus",checkExpiry);
+  document.addEventListener("visibilitychange",checkExpiry);
+
   async function enterApp() {
+    generation++;
+    lastInput = Date.now();
+    syncActivity();
     $("lock").hidden = true;
     $("app").hidden = false;
+    switchTab("vault");
     $("master-password").value = "";
     $("confirm-password").value = "";
     state.selectedId = null;
     $("search").value = "";
+    setFilter("all");
     await refreshAll();
     if (state.items.length) selectItem(state.items[0].id);
     else renderDetail();
@@ -222,10 +305,17 @@
 
   async function refreshAudit() {
     state.audit = await invoke("audit_report");
+    renderList();
     renderAudit();
   }
 
+  function showVaultName(path) {
+    $("vault-name").textContent = path.replaceAll(String.fromCharCode(92), "/").split("/").pop();
+    $("vault-name").title = path;
+  }
+
   function switchTab(name) {
+    $("toast").hidden = true;
     document.querySelectorAll(".tab").forEach(function (tab) {
       tab.classList.toggle("active", tab.getAttribute("data-tab") === name);
     });
@@ -238,7 +328,17 @@
   });
 
   on("lock-btn", "click", async function () {
-    try { await invoke("lock"); } catch (error) {}
+    if ($("app").hidden) return;
+    generation++;
+    const locking = invoke("lock");
+    $("unlock-btn").disabled = true;
+    $("edit-form").reset();
+    $("search").value = "";
+    for (const id of ["detail-title","detail-url","detail-username","detail-note","audit-weak-list","audit-reused-list","change-target","history-version"]) {
+      $(id).replaceChildren();
+    }
+    $("detail-url").removeAttribute("title");
+    $("detail-body").hidden = true;
     state.items = [];
     state.selectedId = null;
     state.audit = null;
@@ -248,26 +348,101 @@
     state.editing = false;
     state.generated = null;
     state.deleteArmed = false;
+    $("generated-value").textContent = "";
+    $("detail-password").textContent = "";
+    $("item-list").replaceChildren();
+    $("toast").hidden = true;
     $("app").hidden = true;
     $("lock").hidden = false;
     $("stat-breached").textContent = "\u2013";
     $("audit-breach-list").innerHTML = "";
     resetLockScreen();
+    try {
+      await locking;
+      $("unlock-btn").disabled = false;
+    } catch {
+      showLockError("Lock could not be confirmed. Close Cifra and reopen it.");
+    }
     $("master-password").focus();
   });
 
   // ---------- Entry list ----------
 
   on("search", "input", renderList);
+  document.addEventListener("keydown", function (e) {
+    if ($("app").hidden) return;
+    if (e.ctrlKey && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      switchTab("vault");
+      setFilter("all");
+      renderList();
+      $("search").select();
+      $("search").focus();
+    }
+    if (e.key === "Escape" && document.activeElement === $("search")) {
+      $("search").value = "";
+      renderList();
+    }
+    if (e.key === "Escape" && state.revealed) {
+      state.revealed = false;
+      state.revealedPassword = null;
+      renderDetail();
+    }
+  });
+  on("search", "keydown", function (event) {
+    if (event.key === "Enter" || event.key === "ArrowDown") {
+      event.preventDefault();
+      const first = document.querySelector(".item");
+      if (first) event.key === "Enter" ? first.click() : first.focus();
+    }
+  });
+  function mark(element, item) {
+    var name = (item.title || item.url || "?").trim();
+    element.textContent = Array.from(name.toUpperCase())[0] || "?";
+    element.dataset.tone = String(Array.from(name).reduce((v,c) => v + c.codePointAt(0), 0) % 6);
+  }
+
+  let filter = "all";
+  function setFilter(value) {
+    filter = value;
+    document.querySelectorAll("[data-filter]").forEach(button =>
+      button.setAttribute("aria-pressed", String(button.dataset.filter === filter)));
+  }
+  document.querySelectorAll("[data-filter]").forEach(button => {
+    button.addEventListener("click", () => {
+      setFilter(button.dataset.filter);
+      renderList();
+      if (!document.querySelector(".item.selected")) {
+        const first = document.querySelector(".item");
+        if (first) first.click();
+        else { state.selectedId = null; renderDetail(); }
+      }
+    });
+  });
+  on("sort-logins", "click", function () {
+    this.setAttribute("aria-pressed", String(this.getAttribute("aria-pressed") !== "true"));
+    renderList();
+  });
 
   function renderList() {
     var list = $("item-list");
     var query = $("search").value.trim().toLowerCase();
+    const review = new Set((state.audit?.weak || []).map(row => row.id));
+    for (const group of state.audit?.reused || []) {
+      for (const row of group.items) review.add(row.id);
+    }
+    $("review-count").textContent = review.size;
+    $("pending-count").textContent = state.items.filter(item => item.pending).length;
     var filtered = state.items.filter(function (item) {
+      if (filter === "pending" && !item.pending) return false;
+      if (filter === "review" && !review.has(item.short_id)) return false;
       if (!query) return true;
       return (item.title + " " + item.username + " " + item.url).toLowerCase().indexOf(query) !== -1;
     });
 
+    if ($("sort-logins").getAttribute("aria-pressed") === "true") {
+      filtered.sort((a,b) => a.title.localeCompare(b.title, undefined, {sensitivity:"base",numeric:true}));
+    }
     $("item-count").textContent = filtered.length === state.items.length
       ? state.items.length + " entries"
       : filtered.length + " of " + state.items.length + " entries";
@@ -276,7 +451,8 @@
     if (!filtered.length) {
       var empty = document.createElement("li");
       empty.className = "item-empty";
-      empty.textContent = state.items.length ? "No entries match your search." : "This vault is empty.";
+      empty.textContent = !state.items.length ? "This vault is empty." : query ? "No matching logins." :
+        filter === "pending" ? "No pending password changes." : "No weak or reused passwords.";
       list.appendChild(empty);
       return;
     }
@@ -291,16 +467,35 @@
       var title = document.createElement("span");
       title.className = "item-title";
       title.textContent = item.title;
+      if (item.pending) {
+        var flag = document.createElement("span");
+        flag.textContent = "Pending";
+        flag.className = "pending-flag";
+        title.prepend(flag);
+      }
 
       var sub = document.createElement("span");
       sub.className = "item-sub";
       sub.textContent = item.username || item.url || "\u2014";
 
+      const initial = document.createElement("span");
+      initial.className = "initial";
+      initial.setAttribute("aria-hidden","true");
+      mark(initial,item);
+      li.appendChild(initial);
       li.appendChild(title);
       li.appendChild(sub);
       li.addEventListener("click", function () { selectItem(item.id); });
       li.addEventListener("keydown", function (event) {
-        if (event.key === "Enter" || event.key === " ") { event.preventDefault(); selectItem(item.id); }
+        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+          event.preventDefault();
+          (event.key === "ArrowDown" ? li.nextElementSibling : li.previousElementSibling)?.focus();
+        }
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          selectItem(item.id);
+          document.querySelector(".item.selected")?.focus();
+        }
       });
       list.appendChild(li);
     });
@@ -314,13 +509,53 @@
     state.generated = null;
     state.deleteArmed = false;
     $("generated-row").hidden = true;
+    $("generated-value").textContent = "";
     renderList();
     renderDetail();
   }
 
   // ---------- Detail pane ----------
 
+  function resetRestore() {
+    $("btn-restore").textContent = "Restore";
+    $("btn-restore").dataset.armed = "";
+  }
+
+  on("history-version", "change", resetRestore);
+  on("history", "toggle", resetRestore);
+  on("btn-restore", "click", async function () {
+    var item = currentItem();
+    var button = $("btn-restore");
+    if (!item || !item.history_dates.length) return;
+    if (!button.dataset.armed) {
+      button.dataset.armed = "yes";
+      button.textContent = "Confirm restore";
+      return;
+    }
+    button.disabled = true;
+    try {
+      var updated = await invoke("restore_password", {
+        id: item.id, index: $("history-version").selectedIndex
+      });
+      replaceItem(updated);
+      if (state.selectedId === item.id) {
+        $("generated-value").textContent = "";
+        selectItem(item.id);
+      }
+      toast("Password restored in this vault only");
+      await refreshAudit();
+    } catch (error) {
+      toast(messageOf(error));
+    } finally {
+      button.disabled = false;
+      resetRestore();
+    }
+  });
+
   function renderDetail() {
+    resetRestore();
+    $("history").open = false;
+    $("history-version").replaceChildren();
     var item = currentItem();
     $("detail-empty").hidden = !!item;
     $("detail-body").hidden = !item;
@@ -331,10 +566,32 @@
     }
 
     $("edit-form").hidden = !state.editing;
-    $("btn-edit").hidden = state.editing;
+    $("btn-edit").hidden = state.editing || item.pending;
+    $("btn-delete").hidden = !!item.pending;
+    var page = item.change_page;
+    $("open-change").hidden = !page;
+    $("open-change").textContent = page && ({
+      password:"Open password settings", security:"Open account security",
+      account:"Open account settings", standard:"Try standard link"
+    })[page.kind];
+    $("change-target").textContent = page ? page.url + (page.kind === "standard" ?
+      " · Not supported by every site" : "") : "Add a valid website URL to enable navigation.";
+    $("prepare-change").textContent = page ? "Prepare & open in Brave" : "Prepare change";
+    $("pending-actions").hidden = !item.pending;
+    $("prepare-controls").hidden = !!item.pending;
+    $("discard-change").textContent = "Discard";
+    $("confirm-change").textContent = "Site accepted";
     $("btn-delete").textContent = state.deleteArmed ? "Confirm delete" : "Delete";
 
+    var dates = item.history_dates || [];
+    $("history").hidden = !dates.length || state.editing || item.pending;
+    dates.forEach(function (date, index) {
+      var label = (index + 1) + ". " + new Date(date * 1000).toLocaleString();
+      $("history-version").add(new Option(label, String(index)));
+    });
+    mark($("detail-initial"),item);
     $("detail-title").textContent = item.title;
+    $("detail-url").title = item.url || "";
     $("detail-url").textContent = item.url || "";
     $("detail-url").hidden = !item.url;
 
@@ -468,6 +725,47 @@
 
   // ---------- Password rotation ----------
 
+  async function openChangePage(item) {
+    if (!item || !item.change_page) return;
+    try { await invoke("open_change_page", {id:item.id}); }
+    catch (error) { toast(messageOf(error)); }
+  }
+  on("open-change","click",function () { openChangePage(currentItem()); });
+
+  var changeBusy = false;
+  async function changePassword(action) {
+    var item = currentItem();
+    if (!item || changeBusy) return;
+    changeBusy = true;
+    try {
+      var updated = await invoke("password_change", {
+        id:item.id, action:action, length:Number($("gen-length").value), symbols:$("gen-symbols").checked
+      });
+      replaceItem(updated);
+      if (state.selectedId === item.id) {
+        $("generated-value").textContent = "";
+        selectItem(item.id);
+      }
+      toast({prepare:"New password saved as pending", copy:"Copied for 20 seconds",
+        confirm:"Current password updated", discard:"Pending change discarded"}[action]);
+      if (action === "prepare" && state.selectedId === item.id) await openChangePage(updated);
+      if (action === "confirm") await refreshAudit();
+    } catch (error) { toast(messageOf(error)); }
+    finally { changeBusy = false; }
+  }
+  on("prepare-change","click",function () { changePassword("prepare"); });
+  on("copy-pending","click",function () { changePassword("copy"); });
+  on("confirm-change","click",function () {
+    if (this.textContent === "Confirm update") return changePassword("confirm");
+    $("discard-change").textContent = "Discard";
+    this.textContent = "Confirm update";
+  });
+  on("discard-change","click",function () {
+    if (this.textContent === "Confirm discard") return changePassword("discard");
+    $("confirm-change").textContent = "Site accepted";
+    this.textContent = "Confirm discard";
+  });
+
   on("btn-generate", "click", async function () {
     var length = parseInt($("gen-length").value, 10);
     var symbols = $("gen-symbols").checked;
@@ -558,7 +856,10 @@
       return;
     }
     switchTab("vault");
+    $("search").value = "";
+    setFilter("all");
     selectItem(match.id);
+    document.querySelector(".item.selected")?.scrollIntoView({block:"nearest"});
   }
 
   function renderAudit() {
@@ -655,7 +956,7 @@
     try {
       var info = await invoke("vault_info");
       $("vault-path").value = info.path || "";
-      $("vault-name").textContent = info.path || "";
+      showVaultName(info.path || "");
       if (info.exists) {
         $("create-vault-btn").hidden = true;
       }

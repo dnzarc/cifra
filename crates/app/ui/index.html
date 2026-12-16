@@ -8,15 +8,27 @@
 </head>
 <body>
   <section id="lock" class="lock-screen">
+    <aside class="poster" aria-hidden="true">
+      <div class="signature"><img src="mark.png" alt="">Cifra</div>
+      <svg viewBox="0 0 460 480" fill="none">
+        <path d="M-90 364C64 485 157 292 89 251C22 210 20 374 184 386S439 265 355 175" stroke="#d0b3ff" stroke-width="15" stroke-linecap="round"/>
+        <g transform="rotate(36 244 226)" fill="#ffcf42" stroke="#ffcf42">
+          <path d="M215 193H273V373L241 405H215V347L239 325L215 306V279L234 263L215 247Z" stroke-width="10" stroke-linejoin="round"/>
+          <circle cx="244" cy="139" r="105" stroke-width="10"/>
+          <circle cx="244" cy="94" r="24" fill="#27142f"/>
+          <path d="M202 161Q244 214 286 161" stroke="#27142f" stroke-width="11" fill="none" stroke-linecap="round"/>
+          <path d="M212 140v6m64-6v6" stroke="#27142f" stroke-width="12" stroke-linecap="round"/>
+        </g>
+        <path d="M-40 106C62 17 87 176 170 111S216 12 280 44S358 122 318 126" stroke="#d0b3ff" stroke-width="15" stroke-linecap="round"/>
+        <path id="glint" fill="#fff5df" d="M106 144Q109 191 154 194Q109 197 106 244Q103 197 58 194Q103 191 106 144"/>
+        <use href="#glint" transform="translate(328 148) scale(.56)"/>
+        <use href="#glint" transform="translate(218 352) scale(.38)"/>
+      </svg>
+      <div class="poster-footer">Your keys.<br><i>Your rules.</i></div>
+    </aside>
     <div class="lock-card">
-      <div class="brand">
-        <div class="brand-mark">C</div>
-        <div class="brand-text">
-          <h1>Cifra</h1>
-          <p>Local-first password vault</p>
-        </div>
-      </div>
-
+      <h1 id="lock-title">Welcome back</h1>
+      <p class="intro">Unlock your local vault to continue.</p>
       <form id="lock-form" class="lock-form" novalidate>
         <div class="field">
           <label for="vault-path">Vault file</label>
@@ -36,23 +48,30 @@
       </form>
 
       <button id="create-vault-btn" class="btn link" type="button" hidden>No vault here? Create a new one</button>
-      <p class="lock-foot">Argon2id + AES-256-GCM &middot; your secrets stay on this machine</p>
+      <p class="lock-foot">Stored on this device &middot; AES-256-GCM</p>
     </div>
   </section>
 
   <div id="app" class="app-shell" hidden>
     <header class="topbar">
       <div class="topbar-brand">
-        <span class="brand-mark small">C</span>
+        <img src="mark.png" alt="">
         <span>Cifra</span>
       </div>
       <nav class="tabs" aria-label="Sections">
-        <button class="tab active" data-tab="vault" type="button">Vault</button>
-        <button class="tab" data-tab="audit" type="button">Audit <span id="audit-badge" class="badge" hidden></span></button>
+        <button class="tab active" data-tab="vault" type="button">My vault</button>
+        <button class="tab" data-tab="audit" type="button">Security <span id="audit-badge" class="badge" hidden></span></button>
       </nav>
       <div class="topbar-right">
         <span id="vault-name" class="vault-name"></span>
-        <button id="lock-btn" class="btn ghost small" type="button">Lock</button>
+        <label class="idle-setting" title="Lock after inactivity in the desktop app">Auto-lock
+          <select id="idle-minutes" aria-label="Lock desktop after inactivity">
+            <option value="1">1 min</option>
+            <option value="5" selected>5 min</option>
+            <option value="15">15 min</option>
+          </select>
+        </label>
+        <button id="lock-btn" class="btn ghost small" type="button">Lock vault</button>
       </div>
     </header>
 
@@ -60,9 +79,18 @@
       <section id="tab-vault" class="tab-panel vault-layout">
         <aside class="list-pane">
           <div class="search-wrap">
-            <input id="search" type="search" placeholder="Search title, username or URL" autocomplete="off" spellcheck="false" />
+            <input id="search" type="search" aria-label="Search vault" placeholder="Search vault" autocomplete="off" spellcheck="false" />
+            <kbd>Ctrl K</kbd>
           </div>
-          <div class="list-meta"><span id="item-count">0 entries</span></div>
+          <div class="list-meta">
+            <strong>Logins</strong><span id="item-count" aria-live="polite">0 entries</span>
+            <button type="button" id="sort-logins" aria-pressed="false" title="Sort by name">A–Z ↓</button>
+          </div>
+          <div class="filters" role="group" aria-label="Filter logins">
+            <button type="button" data-filter="all" aria-pressed="true">All</button>
+            <button type="button" data-filter="review" aria-pressed="false" title="Weak or reused passwords">Review <span id="review-count"></span></button>
+            <button type="button" data-filter="pending" aria-pressed="false">Pending <span id="pending-count"></span></button>
+          </div>
           <ul id="item-list" class="item-list" role="listbox" aria-label="Vault entries"></ul>
         </aside>
 
@@ -74,6 +102,7 @@
 
           <div id="detail-body" class="detail-body" hidden>
             <div class="detail-head">
+              <span id="detail-initial" class="initial" aria-hidden="true"></span>
               <div>
                 <h2 id="detail-title"></h2>
                 <p id="detail-url" class="detail-url"></p>
@@ -102,7 +131,7 @@
                     <button id="btn-copy" class="btn icon accent" type="button">Copy</button>
                   </div>
                 </div>
-                <p class="hint">Clipboard clears itself 20 seconds after copying.</p>
+                <p class="hint">Cifra tries to clear copied passwords after 20 seconds.</p>
               </div>
 
               <div class="kv" id="detail-note-wrap" hidden>
@@ -124,12 +153,33 @@
               </div>
             </form>
 
+            <details class="rotate-card" id="history" hidden>
+              <summary>Password history</summary>
+              <p class="hint">Restore a previous password in this vault only. The website will not change.</p>
+              <div class="btn-row">
+                <label class="field">Replaced on <select id="history-version"></select></label>
+                <button id="btn-restore" class="btn ghost small" type="button">Restore</button>
+              </div>
+            </details>
+
             <div class="rotate-card">
               <div class="rotate-head">
                 <h3>Change password</h3>
-                <p class="hint">Generate a strong secret, paste it into the site, then save it here.</p>
+                <p class="hint">Open the site, or save a new password before you go.</p>
               </div>
-              <div class="rotate-controls">
+              <div class="change-destination">
+                <button id="open-change" class="btn ghost small" type="button">Open settings</button>
+                <span class="hint" id="change-target"></span>
+              </div>
+              <div id="pending-actions" hidden>
+                <p class="hint">New password saved. Use Cifra in Brave or copy it below. Confirm only after the site accepts it.</p>
+                <div class="rotate-controls">
+                  <button class="btn ghost small" id="copy-pending" type="button">Copy new password</button>
+                  <button class="btn primary small" id="confirm-change" type="button">Site accepted</button>
+                  <button class="btn danger-ghost small" id="discard-change" type="button">Discard</button>
+                </div>
+              </div>
+              <div class="rotate-controls" id="prepare-controls">
                 <label class="inline-field">Length
                   <select id="gen-length">
                     <option value="16">16</option>
@@ -140,7 +190,8 @@
                   </select>
                 </label>
                 <label class="checkbox-field"><input id="gen-symbols" type="checkbox" checked /> Symbols</label>
-                <button id="btn-generate" class="btn primary small" type="button">Generate</button>
+                <button id="prepare-change" class="btn primary small" type="button">Prepare change</button>
+                <button id="btn-generate" class="btn ghost small" type="button">Quick generate</button>
               </div>
               <div id="generated-row" class="generated-row" hidden>
                 <code id="generated-value" class="generated-value"></code>
@@ -158,7 +209,7 @@
         <div class="audit-inner">
           <div class="audit-head">
             <div>
-              <h2>Audit</h2>
+              <h2>Security check</h2>
               <p class="hint">Weak, reused and breached passwords across your vault.</p>
             </div>
             <button id="btn-check-breaches" class="btn primary small" type="button">Check breaches online</button>
@@ -188,7 +239,7 @@
     </main>
   </div>
 
-  <div id="toast" class="toast" hidden></div>
+  <div role="status" id="toast" class="toast" hidden></div>
   <script src="app.js"></script>
 </body>
 </html>

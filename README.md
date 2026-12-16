@@ -130,3 +130,143 @@ browser bridge can all share the same tested vault format.
 ## License
 
 MIT
+
+### Brave and Chrome autofill (experimental, Windows)
+
+Use a disposable test vault and a separate browser profile during development.
+Build with `cargo build -p cifra-host`. Open brave://extensions or chrome://extensions,
+enable Developer mode and load the unpacked extension directory. The manifest
+public key fixes the ID at bojdpckdddmlpgbfinpakdmcpfpeodcm. Remove an older
+unpacked copy if its ID differs. Run from the repository root.
+
+~~~powershell
+.\register-chrome.ps1
+~~~
+
+This registers the debug executable for the current Windows user under
+HKCU\Software\Google\Chrome\NativeMessagingHosts\dev.cifra.host.
+Remove that registry key and the extension to uninstall. Rebuild after cargo clean.
+Chrome must inherit CIFRA_VAULT pointing to an absolute test vault path.
+Fully exit Chrome before restarting with a different environment.
+
+Open a trusted HTTPS login page, click Cifra, verify the origin, unlock in
+the extension popup and choose one account within 60 seconds. The popup
+handles the master password and sends it to the local host. No desktop unlock
+is shared. Only the top document, exact origin and simple same-origin POST
+forms are supported. Cifra never submits the form. Page scripts can read
+filled values. Use synthetic accounts for testing.
+
+### Isolated browser regression (Windows, Node 24)
+
+From the repo root in PowerShell:
+
+~~~powershell
+cargo build --offline -p cifra-host
+cargo build --offline -p cifra-host --example fixture
+npm.cmd install --prefix target/browser-test --no-audit --no-fund playwright@1.56.1
+$env:PLAYWRIGHT_BROWSERS_PATH = "$PWD\target\browsers"
+.\target\browser-test\node_modules\.bin\playwright.cmd install chromium --no-shell
+.\register-chrome.ps1 -PrepareOnly
+node tests/browser.cjs
+~~~
+
+The test creates a disposable encrypted vault and opens an extension page in
+a temporary Chromium profile. Only the test copy adds a worker shim and access to
+the intercepted login.test origin. A Playwright binding replaces connectNative
+and exchanges framed messages with the real Rust executable. This covers wrong
+keys, account filtering, filling, navigation and simulated timeout. No registry
+changes are required by this test. A separate manual check on Windows verified
+Brave toolbar access, native messaging and autofill on one login form.
+
+
+After registration, run `node tests/browser.cjs --native` to exercise the
+browser's native transport with the temporary vault and no Playwright binding.
+This requires the test browser to discover the registered Windows host.
+A missing host fails the test. Both modes use a test-only site permission.
+Separately verify production activeTab using the toolbar on a trusted HTTPS
+test page in an isolated profile. The production extension has no persistent
+site permission.
+
+### Local password history
+
+Changing an entry password in the current CLI or desktop build keeps up to five
+prior values inside the encrypted vault. Open Password history, select the
+replacement date, click Restore and confirm. Restoring moves the displaced
+password into history. It never changes the website. Older Cifra builds can
+discard history when they save the vault. Upgrade all writers together.
+
+### Optional five-minute session
+
+Rebuild cifra-host and reload the unpacked extension in Brave. Leave the
+checkbox off for one-shot access. With it enabled, other people using this
+browser profile can select logins until the fixed five-minute deadline. Open
+Cifra on an HTTPS page and choose Lock now to disconnect early. Desktop lock
+is independent. A changed vault timestamp invalidates the next native request.
+If that happens, reopen Cifra and unlock again. A popup selection expires
+after 60 seconds even during a five-minute session.
+
+After the browser test prerequisites, run node tests/history.cjs for the
+desktop demo and node --test tests/session.cjs tests/autofill.cjs for the
+worker deadline and form checks. Finish cargo test before running browser.cjs.
+
+### Assisted password changes (Windows desktop and Brave)
+
+Use the updated binaries together. Older versions can remove pending changes
+and password history when saving. Use one writer at a time. Reload the unpacked
+extension after an update.
+
+1. Select the account in Cifra desktop, choose length and symbols, then click
+   **Prepare & open in Brave** (or **Prepare change** without a URL). This immediately saves a generated password inside the
+   encrypted vault. The current login continues to work as before.
+2. Review the opened site and make sure the correct account is signed in. If a browser
+   session was already open, reopen Cifra and unlock again after the vault edit.
+   On a supported form, click **Fill change form** for the signed-in account.
+   Verify the site and account yourself. Cifra does not identify who is signed in.
+3. Review and submit manually. Cifra fills only an empty top-level same-origin
+   HTTPS POST form with one current-password and one or two new-password inputs
+   explicitly marked by autocomplete. For other forms use **Copy new password**
+   in desktop. Clipboard clearing after 20 seconds is best effort.
+4. Only after the site accepts the change, choose **Site accepted** and
+   **Confirm update** in desktop. The former password enters local history.
+   If the change failed, discard only when certain the old password still works.
+   If uncertain, keep the pending change. Look for [Pending] after reopening.
+
+The extension does not submit forms or call account APIs. Quick generate is
+the older manual path and does not create a recoverable pending password.
+
+### Finding password settings
+
+In the desktop Change password card, use the destination button to open Brave
+without modifying the vault. Prepare & open first saves a pending value and
+then opens the page. If opening fails, the pending value remains recoverable.
+Use the displayed address manually if Brave is installed in a custom directory.
+
+The Brave popup also offers navigation before unlocking. Both clients use
+extension/routes.json for 15 services. Destinations can be a password form,
+a security section or account settings. For unknown sites the popup looks for
+visible English or Turkish settings links on the active page. Otherwise both
+clients offer /.well-known/change-password on the HTTPS origin. Unsupported
+sites may return a 404. Open the site's account menu and try the popup again.
+The popup never requests extra host access for navigation. No automatic
+login, form submission, CAPTCHA handling or two-factor verification is performed.
+Navigation to another domain does not grant it access to the original login.
+
+Run node tests/navigation.cjs with the isolated browser prerequisites above.
+The test verifies the requested tab address before provider redirects.
+
+### Desktop auto-lock and local rollback
+
+Choose **Auto-lock** in the desktop toolbar. Cifra locks after 1, 5 (default)
+or 15 minutes without input in this app. Brave has a separate session. Use
+**Lock vault** before leaving the computer.
+
+Each save of an existing vault keeps one previous encrypted revision beside
+it as <vault>.bak. The first backup is the empty vault. A successful master
+password change refreshes the backup with the new password. If the change
+fails during writing, retain both passwords until both files are verified.
+Opening the vault alone creates no backup. A local backup can retain a
+recently deleted entry and does not protect against disk failure.
+
+To recover, close the desktop app and CLI, copy the .bak file to a different
+unused .vault name and open that copy in Cifra. Verify its contents before
+switching. Keep the original intact. Do not edit one vault in multiple processes.

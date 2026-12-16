@@ -11,8 +11,8 @@
     "windows": [
       {
         "title": "Cifra",
-        "width": 1180,
-        "height": 780,
+        "width": 1040,
+        "height": 690,
         "minWidth": 940,
         "minHeight": 600,
         "resizable": true

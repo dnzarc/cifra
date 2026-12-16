@@ -1,0 +1,17 @@
+[
+  [["builtbybit.com","www.builtbybit.com"],"https://builtbybit.com/account/security","security"],
+  [["modrinth.com","www.modrinth.com"],"https://modrinth.com/settings/account","account"],
+  [["github.com","www.github.com"],"https://github.com/settings/security","security"],
+  [["google.com","www.google.com","accounts.google.com","myaccount.google.com","mail.google.com","gmail.com","www.youtube.com","youtube.com"],"https://myaccount.google.com/signinoptions/password","password"],
+  [["account.live.com","login.live.com","outlook.live.com","account.microsoft.com","outlook.com","live.com","hotmail.com"],"https://account.live.com/password/change","password"],
+  [["instagram.com","www.instagram.com","accountscenter.instagram.com"],"https://accountscenter.instagram.com/password_and_security/password/change/","password"],
+  [["www.netflix.com","netflix.com"],"https://www.netflix.com/password","password"],
+  [["twitter.com","www.twitter.com","x.com","www.x.com"],"https://x.com/settings/password","password"],
+  [["www.linkedin.com","linkedin.com"],"https://www.linkedin.com/psettings/change-password","password"],
+  [["steamcommunity.com","store.steampowered.com","help.steampowered.com","steampowered.com"],"https://help.steampowered.com/en/wizard/HelpChangePassword","password"],
+  [["accounts.spotify.com","open.spotify.com","spotify.com","www.spotify.com"],"https://www.spotify.com/account/change-password/","password"],
+  [["www.dropbox.com","dropbox.com"],"https://www.dropbox.com/account/security","security"],
+  [["twitch.tv","www.twitch.tv"],"https://www.twitch.tv/settings/security","security"],
+  [["www.reddit.com","reddit.com","old.reddit.com"],"https://www.reddit.com/settings/account","account"],
+  [["roblox.com","www.roblox.com"],"https://www.roblox.com/my/account","account"]
+]

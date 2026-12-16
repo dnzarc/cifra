@@ -410,6 +410,11 @@ fn cmd_update(path: &Path, id: &str, fields: UpdateFields) -> Result<()> {
     let short_id;
     {
         let item = unlocked.vault.find_mut(id)?;
+        if item.pending_password().is_some() {
+            return Err(Error::Invalid(
+                "Resolve the pending change in Cifra first".into(),
+            ));
+        }
         let mut changed = false;
 
         if let Some(value) = title {

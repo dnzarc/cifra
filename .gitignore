@@ -2,3 +2,6 @@
 *.vault
 *.tmp
 crates/app/gen/
+*.vault.bak
+*.csv
+.tmp*

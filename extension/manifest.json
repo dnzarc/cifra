@@ -1,0 +1,30 @@
+{
+  "manifest_version": 3,
+  "name": "Cifra",
+  "version": "0.2.0",
+  "minimum_chrome_version": "106",
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "nativeMessaging"
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icon16.png",
+      "32": "icon32.png",
+      "48": "icon48.png",
+      "128": "icon128.png"
+    }
+  },
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA0uAL2eWVxV3TkyCcBxcnZ3wR1Sha1iKgLb0di1NMZhtd4AYY6MzBdWs5jn43QqEIHD197inqkah6cx0mZShoZcnOZyeRDyJBch8o0+0gZrOcKtwUT2fpIt5k8R9810YPEZfcPUf4pxKqbc8ZbWN+EEAYzSdLLDmhbXggYkfPnSNmAxs8V2OirhmtwFF9bM4bwLX4MbV8htPWSqw592vAlhLJubCTiLMnOwTw0KQzOaVj82uCMB0kgGQYI7Bzv8pqOy0BvECatnlIzw/KMmzXhWXjYOYYJhC5DNW9B7uQWf8hs8QmR29vG+VRS46qMnqJ/rs2Vcygt5soQt88NPjooQIDAQAB",
+  "background": {
+    "service_worker": "session.js"
+  },
+  "icons": {
+    "16": "icon16.png",
+    "32": "icon32.png",
+    "48": "icon48.png",
+    "128": "icon128.png"
+  }
+}

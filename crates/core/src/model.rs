@@ -6,7 +6,23 @@ use zeroize::Zeroize;
 use crate::error::{Error, Result};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+struct Previous {
+    password: String,
+    replaced_at: u64,
+}
+
+impl Drop for Previous {
+    fn drop(&mut self) {
+        self.password.zeroize();
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Item {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    history: Vec<Previous>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pending: Option<String>,
     pub id: String,
     pub title: String,
     pub username: String,
@@ -25,6 +41,8 @@ impl Item {
         note: impl Into<String>,
     ) -> Self {
         Self {
+            history: Vec::new(),
+            pending: None,
             id: uuid::Uuid::new_v4().to_string(),
             title: title.into(),
             username: username.into(),
@@ -40,10 +58,66 @@ impl Item {
         &self.id[..8]
     }
 
-    /// Replace the secret, scrubbing the previous value first.
+    /// Keep five recoverable versions, newest first, within the encrypted vault.
     pub fn set_password(&mut self, password: impl Into<String>) {
-        self.password.zeroize();
-        self.password = password.into();
+        let mut next = password.into();
+        if next == self.password {
+            next.zeroize();
+            return;
+        }
+        let previous = std::mem::replace(&mut self.password, next);
+        self.history.insert(
+            0,
+            Previous {
+                password: previous,
+                replaced_at: now_secs(),
+            },
+        );
+        self.history.truncate(5);
+    }
+
+    pub fn pending_password(&self) -> Option<&str> {
+        self.pending.as_deref()
+    }
+
+    pub fn prepare_change(&mut self, length: usize, symbols: bool) -> Result<()> {
+        if self.pending.is_some() {
+            return Err(Error::Invalid("Resolve the pending change first".into()));
+        }
+        if !(16..=128).contains(&length) {
+            return Err(Error::Invalid("Choose 16 to 128 characters".into()));
+        }
+        self.pending = Some(crate::generate::password(length, symbols));
+        Ok(())
+    }
+
+    pub fn resolve_change(&mut self, accepted: bool) -> Result<()> {
+        let mut pending = self
+            .pending
+            .take()
+            .ok_or_else(|| Error::Invalid("No pending change".into()))?;
+        if accepted {
+            self.set_password(pending);
+        } else {
+            pending.zeroize();
+        }
+        Ok(())
+    }
+
+    pub fn history_dates(&self) -> Vec<u64> {
+        self.history.iter().map(|v| v.replaced_at).collect()
+    }
+
+    pub fn restore_password(&mut self, index: usize) -> Result<()> {
+        if self.pending.is_some() {
+            return Err(Error::Invalid("Resolve the pending change first".into()));
+        }
+        if index >= self.history.len() {
+            return Err(Error::Invalid("Unknown password version".into()));
+        }
+        let mut previous = self.history.remove(index);
+        self.set_password(std::mem::take(&mut previous.password));
+        Ok(())
     }
 }
 
@@ -51,6 +125,8 @@ impl Item {
 impl Drop for Item {
     fn drop(&mut self) {
         self.password.zeroize();
+        self.pending.zeroize();
+        self.history.clear();
         self.note.zeroize();
     }
 }

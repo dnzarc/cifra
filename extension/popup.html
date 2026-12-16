@@ -1,0 +1,16 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Cifra</title>
+<link rel="stylesheet" href="popup.css">
+<header><img src="icon128.png" width="29" height="29" alt="">Cifra</header>
+<p id="site"></p>
+<form hidden><label>Master password<input type="password" autocomplete="off" required></label>
+<label><input type="checkbox" id="keep"> Keep unlocked for 5 minutes</label>
+<button>Find logins</button></form>
+<button id="lock" hidden>Lock now</button>
+<div id="choices"></div>
+<p role="status"></p>
+<button type="button" id="settings" hidden>Open password settings</button>
+<small id="destination"></small>
+<script src="navigation.js"></script>
+<script src="popup.js"></script>

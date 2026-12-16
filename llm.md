@@ -9,7 +9,7 @@ Local-first, encrypted password vault for Windows: one encrypted file on disk,
 no server, no account. Rust core + CLI + Tauri v2 desktop UI. Tagline:
 "Local-first encrypted password vault with honest auditing."
 
-- Repo: `C:\Users\you\Desktop\Cifra` (git, branch `main`, repo owner)
+- Repo: local git checkout, branch `main`
 - Workspace version 0.1.0, Rust 2021, cargo 1.100, MSVC toolchain
 - Non-goals: cloud sync, telemetry, anything that sends vault data off the machine
 
@@ -19,18 +19,18 @@ Built and working:
 - Phase 1 — encrypted vault, CSV import, offline/online audit, CLI
 - Phase 2 — Tauri v2 desktop UI (vanilla HTML/CSS/JS, no frontend build step)
 
-Planned, not built: Phase 3 (browser extension + native messaging autofill),
-Phase 4 (automated password rotation recipes).
+Phase 3: MV3 extension and native host. Manual autofill verified in Brave on Windows.
+Phase 4 is in progress. Local password history and restore are implemented. Assisted change forms are implemented. Remote submission is manual.
 
 Recent commits, newest first:
-- `818a150` Replace placeholder icon with glass keyhole squircle
+- `818a150` Replace placeholder icon with glass keyhole squircle (superseded)
 - `142487a` Ignore Tauri generated schemas
 - `ecae6c3` Add Tauri desktop UI (Phase 2)
 - `9737609` Add generate and update commands for password rotation
 - `8012867` Allow vault path via CIFRA_VAULT environment variable
 - `ed2f14b` Phase 1: encrypted vault, CSV import and password audit CLI
 
-Verification baseline: clippy clean, test 12/12 pass (`crates/core/tests/core.rs`).
+Verification baseline: clippy clean, test 23/23 across core, host and app.
 
 ## 3. Repo map
 
@@ -48,11 +48,11 @@ Cifra/
     src/generate.rs           password(length, symbols); ambiguous glyphs excluded
     src/import.rs             Chrome-family + Firefox CSV parser
     src/error.rs              Error enum, Result alias
-    tests/core.rs             12 integration tests
+    tests/core.rs             17 integration tests
   crates/cli/                 cifra-cli -> binary "cifra"
     src/main.rs               clap command surface
   crates/app/                 cifra-app -> Tauri v2 window
-    src/main.rs               AppState + 13 tauri commands
+    src/main.rs               AppState + 17 tauri commands
     tauri.conf.json           productName Cifra, identifier dev.cifra.app
     build.rs                  tauri_build::build()
     icons/icon.ico, icon.png  multi-size ICO (16..256) + 1024 source
@@ -78,7 +78,7 @@ Encrypted file = JSON envelope:
 - Cipher: AES-256-GCM with a fresh random 12-byte nonce on every save.
 - Plaintext = JSON of `Vault { items: [Item] }`. Item fields: id (uuid v4), title,
   username, password, url, note, created_at (unix seconds).
-- Atomic write: write to path.with_extension("tmp"), sync_all, then rename over target.
+- Atomic writes use a unique sibling tempfile, sync_all and persist. See section 13 for backups.
 - Wrong password and tampered ciphertext both surface as `Error::BadPassword`.
 - No migration code yet. Any new Item/Vault field must use `#[serde(default)]` so old
   vaults still open. Never change existing ids. Bump FORMAT_VERSION only for breaking
@@ -88,14 +88,14 @@ Encrypted file = JSON envelope:
 
 - crypto: KdfParams::new/validate, CipherParams, derive_key(&str, &KdfParams) -> Key,
   encrypt(&key, plaintext), decrypt(&key, &CipherParams, ciphertext), random_bytes::<N>()
-- store: Unlocked { pub vault, pub fn save(&Path) }, init(&Path, password),
+- store: Unlocked { pub vault, pub fn save(&mut self, &Path) }, init(&Path, password),
   open(&Path, password) -> Unlocked, change_password(&Path, old, new), shred_file(&Path).
   `Unlocked.kdf` and `.key` are private — persist only via save().
 - model: Item::new(title, username, password, url, note), short_id() (first 8 hex),
-  set_password() (zeroizes previous, use it instead of direct assignment);
+  set_password() moves the previous secret into bounded encrypted history;
   Vault::find(prefix)/find_mut(prefix)/remove(prefix) — prefix match, empty rejected,
   ambiguous is an error, a full uuid works too.
-  Item implements Drop (zeroizes password + note), so it is not Copy; Clone/Serialize fine.
+  Item implements Drop (zeroizes password, note and history), so it is not Copy; Clone/Serialize fine.
 - analyze: weakness(&str) -> Option<&'static str>; audit(&Vault) -> Audit { total, weak, reused }.
 - breach: check(&Vault) -> Vec<Breach> — synchronous ureq calls to
   api.pwnedpasswords.com/range/{first5}; the match is local. Only 5 hex chars leave.
@@ -126,12 +126,12 @@ prompts for the new password twice and enforces 12+ chars).
 ## 7. Desktop app (cifra-app)
 
 - Tauri v2. `tauri.conf.json`: productName "Cifra", identifier dev.cifra.app,
-  frontendDist "ui", withGlobalTauri true, window 1180x780 (min 940x600),
+  frontendDist "ui", withGlobalTauri true, window 1040x690 (min 940x600),
   bundle.active false, bundle.icon ["icons/icon.ico"].
-- `src/main.rs` state: `AppState { path: Mutex<PathBuf>, unlocked: Mutex<Option<Unlocked>> }`.
-  Commands (registered in invoke_handler): vault_info, unlock(password, path?),
+- `src/main.rs` state: `AppState { path: Mutex<PathBuf>, unlocked: idle::IdleVault<Unlocked> }`.
+  Commands (registered in invoke_handler): vault_info, desktop_activity(minutes), unlock(password, path?),
   create_vault(password, path?), lock, list_items, reveal(id), update_item(id, title?,
-  username?, url?, note?, password?), delete_item(id), copy_password(id, clear_after),
+  username?, url?, note?, password?), open_change_page(id), password_change(id, action, length?, symbols?), restore_password(id, index), delete_item(id), copy_password(id, clear_after),
   copy_text(text, clear_after), generate_password(length, symbols), audit_report,
   check_breaches (async, wraps the HTTP in tauri::async_runtime::spawn_blocking).
   In JS the arguments are camelCase (clearAfter). vault path defaults from `CIFRA_VAULT`.
@@ -147,7 +147,7 @@ prompts for the new password twice and enforces 12+ chars).
 ## 8. Dev commands
 
 ~~~powershell
-cd C:\Users\you\Desktop\Cifra
+cd <repo-root>
 cargo fmt --all
 cargo clippy --workspace --all-targets
 cargo test --workspace
@@ -175,10 +175,10 @@ while it is blocked, so check process CPU (rustc should be busy) if a build
 several minutes on this machine — run it as a background session and wait.
 
 Deployment on this machine:
-- copy target/release/cifra.exe -> C:\Users\you\bin\cifra.exe (bin is on user PATH)
-- copy target/release/cifra-app.exe -> C:\Users\you\bin\cifra-app.exe
+- copy target/release/cifra.exe -> %USERPROFILE%\bin\cifra.exe (bin is on user PATH)
+- copy target/release/cifra-app.exe -> %USERPROFILE%\bin\cifra-app.exe
 - desktop shortcut "Cifra Vault.lnk" points to cifra-app.exe
-- user env `CIFRA_VAULT=C:\Users\you\Documents\vaults\my.vault`
+- user env `CIFRA_VAULT=<absolute path to your vault>`
 - After changing the exe icon, Explorer may keep the old one: restart explorer
   (Stop-Process -Name explorer -Force; it auto-restarts) and run ie4uinit.exe -show.
 
@@ -187,7 +187,7 @@ Deployment on this machine:
 ### Security (non-negotiable)
 
 1. Never read, modify or run commands against the real user vault
-   `C:\Users\you\Documents\vaults\my.vault` unless the user explicitly asks. Tests must use
+   (the path in `CIFRA_VAULT`) unless the user explicitly asks. Tests must use
    tempfile/temp dirs. Never ask the user for their master password; never write
    any password into files, logs or chat.
 2. Never log, print or echo secrets. A password may only appear via `cifra get --show`
@@ -195,7 +195,7 @@ Deployment on this machine:
 3. Do not add network calls that transmit vault data. The only allowed network use
    is the HIBP range API in breach.rs (SHA-1 prefix of 5 hex chars, nothing else).
 4. Keep crypto invariants: random salt per init/passwd, fresh 12-byte nonce per
-   save, KdfParams::validate limits, atomic write, zeroize on drop / set_password.
+   save, KdfParams::validate limits, atomic write, zeroize on drop and history eviction.
 5. If you add a secret-bearing field, zeroize it and cover it in Item::Drop.
 6. Destructive operations (shred, deleting a vault or CSV) need explicit user
    confirmation in the same turn. Shredding is best-effort on SSDs — never claim
@@ -240,7 +240,7 @@ Deployment on this machine:
 ## 10. Verify playbook
 
 1. `cargo fmt --all && cargo clippy --workspace --all-targets && cargo test --workspace`
-   Expect: no warnings, 12 passing tests.
+   Expect: no warnings, 23 passing Rust tests.
 2. UI without Tauri: open crates/app/ui/index.html in a browser, master password
    "demo" -> list/detail/reveal/generate/save/edit/delete/lock, Audit tab ->
    "Check breaches online" (mock). Console must stay error-free.
@@ -267,17 +267,45 @@ cifra --vault "$d/t.vault" generate --show
 ## 11. Roadmap and next steps
 
 Phase 3 — browser extension + native messaging (autofill)
-- Chrome 136+ no longer allows --remote-debugging-port on the default user-data-dir,
-  so CDP-driven control of the user's real profile is not viable. Use a
-  WebExtension (MV3) content script + a native messaging host backed by the same
-  core (or a localhost bridge). Minimal permissions, optional_host_permissions
-  per site; recipe format must not allow arbitrary network access.
+- extension/ uses MV3 activeTab, scripting and nativeMessaging. Keep its public key stable.
+- register-chrome.ps1 -PrepareOnly derives the ID and writes target/host-preview.json.
+- crates/host accepts an absolute CIFRA_VAULT. The popup requests exact HTTPS origin
+  matches and selects one by index. See README for tests/browser.cjs and --native.
+- 2026-12-15: User registered the host and verified Brave toolbar access, no-match
+  handling, account selection and both fields filled on one live login form.
+  Form submission was not tested. The earlier isolated Chromium --native run
+  failed before registration. Bridged regression tests passed.
 
 Phase 4 — automated rotation recipes
-- The manual loop already exists: generate -> copy -> paste into site -> update
-  from clipboard (CLI) / "Save to entry" (UI). Before automating: add a password
-  history/rollback field on Item (#[serde(default)]), start with ONE API-backed
-  site, sandbox the recipe format.
+- The native host defaults to one selection. Opt-in keep:true enables a fixed
+  300s session via extension/session.js. Subsequent origin strings refresh the
+  list; numbers select from the latest origin. Check modification time and
+  deadline before returning a password. The worker holds only a native port,
+  not a stored master password. Locking the desktop does not lock the extension.
+- Item.history is serde-defaulted and holds five previous passwords and their
+  replacement times. ItemView only exposes history_dates. Unlocked::edit_item
+  restores the original in-memory item on validation or disk failure. The
+  restore_password command changes the local item only. Old writers discard
+  history, so use the new app and CLI together.
+- Run node tests/history.cjs, node --test tests/session.cjs tests/autofill.cjs
+  and node tests/browser.cjs after cargo test (the fixture locks its EXE).
+  Session reuse and manual lock passed via the test bridge, not yet live Brave.
+- Item.pending is an optional encrypted candidate, wiped on discard/drop.
+  Desktop password_change actions prepare/copy/confirm/discard use the full ID.
+  Only confirm replaces the password. Normal login still uses the current value.
+  Native labels optionally carry a third true flag; {change:index} requests
+  current and pending values only for that origin. changeForm in popup.js
+  inspects and rechecks the target document. No auto-submit or success detection.
+  Keep all writers current and avoid concurrent edits from multiple processes.
+- extension/routes.json is the shared exact-host directory. Rebuild the app
+  and reload Brave after changes. crates/app/src/navigation.rs resolves the
+  record server-side in Rust and starts Brave with a sanitized HTTPS URL.
+  extension/navigation.js additionally discovers visible same-origin links.
+  The standard fallback can return 404. Do not probe stored sites in bulk.
+  Test with node tests/navigation.cjs. Never broaden credential matching
+  to the additional hosts listed for navigation.
+- Future site rotation must respect the no-network rule. No website password
+  changes are implemented. Never treat a local restore as a remote rollback.
 
 Backlog ideas (not committed)
 - CLI export (CSV/JSON) and audit --top N / summary.
@@ -296,3 +324,86 @@ Backlog ideas (not committed)
 3. crates/app/src/main.rs (Tauri commands) -> tauri.conf.json -> ui/app.js,
    ui/index.html, ui/styles.css
 4. crates/core/tests/core.rs
+
+
+## Interface notes
+
+- Desktop is 1040x690 by default, minimum 940x600. The warm paper, plum and yellow
+  design uses local images only. The sidebar initials are derived locally.
+- Ctrl+K focuses search. Arrow keys navigate, Enter selects and Escape clears
+  focused search or masks a revealed password. Pending markers are visible in the list.
+- Keep crates/app/icons/icon.png and icon.ico, crates/app/ui/mark.png and the
+  four extension/icon*.png files in sync. Reload the unpacked extension after edits.
+- node tests/layout.cjs renders the desktop demo into target/ and checks the
+  keyboard flow. node tests/navigation.cjs also captures the popup with test data.
+
+- The icon master is crates/app/icons/mark.svg. Run node scripts/build-icons.cjs
+  with the test Chromium installed, then rebuild the desktop executable.
+- The sidebar supports Review (weak or reused), Pending and alphabetical sorting.
+  Run tests/layout.cjs for keyboard and filter checks.
+- Update-Cifra.cmd points the existing desktop shortcut to target/debug/cifra-app.exe
+  via scripts/update-desktop.ps1. It does not modify the vault or bin installation.
+  Rebuild after cargo clean before using the shortcut.
+
+## 13. Product TODO — 2026-12-15
+
+Use local storage, no account requirement, no telemetry or paid service dependency.
+Keep network use within section 9. Check tasks only after implementation and tests.
+
+### P0 — Vault protection
+- [x] Lock the desktop after inactivity, clear visible secrets, and enforce expiry in Rust.
+- [x] Automatic encrypted backup on save, with a tested recovery procedure.
+- [ ] Offer Windows Hello unlock with device-bound key protection and master password fallback.
+- [ ] Add a restore screen with backup validation and explicit confirmation.
+- [x] Let users choose a desktop idle timeout.
+- [ ] Lock immediately when Windows locks the session.
+
+### P1 — Brave sign-in experience
+- [ ] Show a compact Cifra icon in supported sign-in fields with site permission.
+- [ ] Open the matching account picker from the field icon.
+- [ ] Authenticate with Windows Hello before filling when enabled.
+- [x] Fill the selected login from the toolbar on supported HTTPS forms.
+- [ ] Offer to save a new login after sign-in or registration with explicit approval.
+- [ ] Offer to update an existing login without silently overwriting it.
+- [ ] Test the complete field-to-fill flow in Brave using synthetic accounts.
+
+### P1 — Security center on the home screen
+- [ ] Display total accounts and number of distinct passwords.
+- [ ] Show unique at-risk accounts and prioritize breached, reused and weak combinations.
+- [ ] Include breach results, last check time, progress and an explicit unchecked state.
+- [ ] Show recently changed passwords by account and date without exposing secrets.
+- [ ] Link the prioritized queue directly to the existing password change flow.
+
+### P1 — Everyday desktop use
+- [ ] Add local site icons with initials as fallback and no remote favicon requests.
+- [ ] Add persistent favorites and a favorites filter.
+- [ ] Add Turkish and English across desktop, extension and user-facing messages.
+- [ ] Add light, dark and system themes with saved preference.
+- [ ] Add a tray menu with open, lock and quit.
+- [ ] Add a configurable global shortcut to show Cifra without bypassing unlock.
+
+### P2 — More vault types
+- [ ] Add an offline TOTP authenticator with protected seeds and time remaining.
+- [ ] Add standalone encrypted secure notes.
+- [ ] Add encrypted payment card records with masked display and explicit reveal.
+
+### Distribution
+- [ ] Build a one-click Windows installer with desktop shortcut and native host registration.
+- [ ] Test updates, rollback and uninstall without deleting user vaults.
+- [ ] Add Windows CI, release checks and signing when credentials are available.
+
+### Implementation notes for section 13
+
+- crates/app/src/idle.rs enforces 1, 5 (default) or 15 minutes of desktop
+  inactivity. desktop_activity refreshes only an unexpired vault. A Rust
+  watchdog also drops idle sessions while the webview is throttled. The UI
+  stores the timeout preference only. The extension session stays independent.
+- A successful save of an existing vault retains one previous encrypted revision
+  at <vault>.bak. The first save after init therefore backs up an empty vault.
+  On master password rotation, a fresh snapshot uses the new key. No backup
+  is written just by opening. Unrecognized backup files block saving. Keep one
+  writer at a time. Stale content checks are not an interprocess lock.
+- Recovery: close all writers, copy the .bak to a new .vault filename, unlock
+  the copy and verify entries before switching. Never overwrite the original.
+  Local rollback cannot protect against loss of the disk. Keep a separate
+  offline copy. For rekey errors keep both passwords until both files are checked.

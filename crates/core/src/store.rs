@@ -11,13 +11,13 @@
 
 use std::fs;
 use std::io::{Seek, SeekFrom, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine;
 use rand_core::{OsRng, RngCore};
 use serde::{Deserialize, Serialize};
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::crypto::{self, CipherParams, KdfParams, Key};
 use crate::error::{Error, Result};
@@ -31,6 +31,8 @@ struct VaultFile {
     kdf: KdfParams,
     cipher: CipherParams,
     data: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cifra_backup: Option<bool>,
 }
 
 /// An unlocked vault plus the material needed to save it back.
@@ -38,24 +40,88 @@ pub struct Unlocked {
     pub vault: Vault,
     kdf: KdfParams,
     key: Key,
+    saved: Option<Vec<u8>>,
 }
 
 impl Unlocked {
-    /// Encrypt and persist the vault. The write is atomic: data goes to a
-    /// sibling temp file, is flushed to disk, then renamed over the original.
-    pub fn save(&self, path: &Path) -> Result<()> {
-        let mut plaintext = serde_json::to_vec(&self.vault)?;
-        let (cipher, ciphertext) = crypto::encrypt(&self.key, &plaintext)?;
-        plaintext.zeroize();
+    /// Stage one edit and restore the original entry on persistence failure.
+    pub fn edit_item(
+        &mut self,
+        path: &Path,
+        id: &str,
+        edit: impl FnOnce(&mut crate::model::Item) -> Result<()>,
+    ) -> Result<()> {
+        let slot = self.vault.find_mut(id)?;
+        let mut candidate = slot.clone();
+        edit(&mut candidate)?;
+        if candidate.id != slot.id {
+            return Err(Error::Invalid("Cannot change an entry ID".into()));
+        }
+        let original = std::mem::replace(slot, candidate);
+        if let Err(error) = self.save(path) {
+            *self.vault.find_mut(id)? = original;
+            return Err(error);
+        }
+        Ok(())
+    }
 
-        let file = VaultFile {
+    fn seal(&self) -> Result<Vec<u8>> {
+        let plaintext = Zeroizing::new(serde_json::to_vec(&self.vault)?);
+        let (cipher, ciphertext) = crypto::encrypt(&self.key, &plaintext)?;
+        Ok(serde_json::to_vec_pretty(&VaultFile {
             version: FORMAT_VERSION,
             kdf: self.kdf.clone(),
             cipher,
             data: B64.encode(ciphertext),
+            cifra_backup: None,
+        })?)
+    }
+
+    /// Keep the previous encrypted revision. Never snapshot plaintext or a stale writer.
+    pub fn save(&mut self, path: &Path) -> Result<()> {
+        self.persist(path, false)
+    }
+
+    fn persist(&mut self, path: &Path, rekey: bool) -> Result<()> {
+        let bytes = self.seal()?;
+        let Some(previous) = self.saved.as_ref() else {
+            atomic_write(path, &bytes, false)?;
+            self.saved = Some(bytes);
+            return Ok(());
         };
-        let bytes = serde_json::to_vec_pretty(&file)?;
-        atomic_write(path, &bytes)
+        let check = || -> Result<()> {
+            if fs::read(path)? != *previous {
+                return Err(Error::Invalid(
+                    "Vault changed on disk. Lock and reopen it before saving.".into(),
+                ));
+            }
+            Ok(())
+        };
+        check()?;
+        let mut name = path.as_os_str().to_os_string();
+        name.push(".bak");
+        let backup = Path::new(&name);
+        let exists = backup.try_exists()?;
+        if exists {
+            let existing: VaultFile = serde_json::from_slice(&fs::read(backup)?)
+                .map_err(|_| Error::Invalid("Backup path contains an unrelated file.".into()))?;
+            if existing.cifra_backup != Some(true) || existing.version != FORMAT_VERSION {
+                return Err(Error::Invalid(
+                    "Refusing to replace an unrecognized backup.".into(),
+                ));
+            }
+        }
+        let mut snapshot: VaultFile = if rekey {
+            serde_json::from_slice(&self.seal()?)?
+        } else {
+            serde_json::from_slice(previous)?
+        };
+        snapshot.cifra_backup = Some(true);
+        atomic_write(backup, &serde_json::to_vec_pretty(&snapshot)?, exists)?;
+        check()?;
+        atomic_write(path, &bytes, true)?;
+        self.saved = Some(bytes);
+        Ok(())
     }
 }
 
@@ -67,6 +133,7 @@ pub fn init(path: &Path, password: &str) -> Result<()> {
     let kdf = KdfParams::new();
     let key = crypto::derive_key(password, &kdf)?;
     Unlocked {
+        saved: None,
         vault: Vault::default(),
         kdf,
         key,
@@ -103,6 +170,7 @@ pub fn open(path: &Path, password: &str) -> Result<Unlocked> {
     plaintext.zeroize();
 
     Ok(Unlocked {
+        saved: Some(raw),
         vault,
         kdf: file.kdf,
         key,
@@ -114,17 +182,23 @@ pub fn change_password(path: &Path, old_password: &str, new_password: &str) -> R
     let mut unlocked = open(path, old_password)?;
     unlocked.kdf = KdfParams::new();
     unlocked.key = crypto::derive_key(new_password, &unlocked.kdf)?;
-    unlocked.save(path)
+    unlocked.persist(path, true)
 }
 
-fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
-    let tmp: PathBuf = path.with_extension("tmp");
-    {
-        let mut file = fs::File::create(&tmp)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
+fn atomic_write(path: &Path, bytes: &[u8], replace: bool) -> Result<()> {
+    let dir = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+    tmp.write_all(bytes)?;
+    tmp.as_file().sync_all()?;
+    if replace {
+        tmp.persist(path)
+    } else {
+        tmp.persist_noclobber(path)
     }
-    fs::rename(&tmp, path)?;
+    .map_err(|e| Error::Io(e.error))?;
     Ok(())
 }
 
