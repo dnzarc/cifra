@@ -55,7 +55,10 @@ impl Item {
 
     /// Stable, human friendly identifier used on the command line.
     pub fn short_id(&self) -> &str {
-        &self.id[..8]
+        match self.id.char_indices().nth(8) {
+            Some((idx, _)) => &self.id[..idx],
+            None => &self.id,
+        }
     }
 
     /// Keep five recoverable versions, newest first, within the encrypted vault.

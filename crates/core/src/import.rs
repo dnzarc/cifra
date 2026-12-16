@@ -23,15 +23,7 @@ pub fn parse_csv(bytes: &[u8]) -> Result<Vec<Row>> {
     let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
 
     let first_line = bytes.split(|&b| b == b'\n').next().unwrap_or_default();
-    let delimiter = if first_line.contains(&b',') {
-        b','
-    } else if first_line.contains(&b';') {
-        b';'
-    } else {
-        return Err(Error::Invalid(
-            "unrecognised CSV: no comma or semicolon in the header".into(),
-        ));
-    };
+    let delimiter = detect_delimiter(first_line)?;
 
     let mut reader = csv::ReaderBuilder::new()
         .flexible(true)
@@ -95,6 +87,45 @@ pub fn parse_csv(bytes: &[u8]) -> Result<Vec<Row>> {
     }
 
     Ok(rows)
+}
+
+fn detect_delimiter(first_line: &[u8]) -> Result<u8> {
+    let mut in_quotes = false;
+    let mut commas = 0usize;
+    let mut semicolons = 0usize;
+    for &b in first_line {
+        match b {
+            b'"' => in_quotes = !in_quotes,
+            b',' if !in_quotes => commas += 1,
+            b';' if !in_quotes => semicolons += 1,
+            _ => {}
+        }
+    }
+    if commas > 0 && commas >= semicolons {
+        Ok(b',')
+    } else if semicolons > 0 {
+        Ok(b';')
+    } else {
+        Err(Error::Invalid(
+            "unrecognised CSV: no comma or semicolon in the header".into(),
+        ))
+    }
+}
+
+pub fn export_csv(items: &[crate::model::Item]) -> Result<String> {
+    let mut writer = csv::Writer::from_writer(Vec::new());
+    writer.write_record(["name", "url", "username", "password", "note"])?;
+    for item in items {
+        writer.write_record([
+            item.title.as_str(),
+            item.url.as_str(),
+            item.username.as_str(),
+            item.password.as_str(),
+            item.note.as_str(),
+        ])?;
+    }
+    let bytes = writer.into_inner().map_err(|e| e.into_error())?;
+    String::from_utf8(bytes).map_err(|e| Error::Invalid(format!("utf-8 error: {e}")))
 }
 
 fn host_of(url: &str) -> String {

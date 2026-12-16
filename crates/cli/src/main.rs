@@ -9,7 +9,7 @@ use cifra_core::breach;
 use cifra_core::generate;
 use cifra_core::import;
 use cifra_core::model::Item;
-use cifra_core::{store, Error, Result};
+use cifra_core::{store, Error, Result, Zeroizing};
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
@@ -47,6 +47,16 @@ enum Command {
         /// Also check Have I Been Pwned (requires network)
         #[arg(long)]
         online: bool,
+
+        /// Limit weak and reused findings to the top N entries
+        #[arg(long, value_name = "N")]
+        top: Option<usize>,
+    },
+
+    /// Export entries to a plaintext CSV file
+    Export {
+        /// Output CSV path
+        out: PathBuf,
     },
 
     /// List entries
@@ -163,7 +173,8 @@ fn run(cli: Cli) -> Result<()> {
     match cli.command {
         Command::Init => cmd_init(&vault),
         Command::Import { csv, shred_source } => cmd_import(&vault, &csv, shred_source),
-        Command::Audit { online } => cmd_audit(&vault, online),
+        Command::Audit { online, top } => cmd_audit(&vault, online, top),
+        Command::Export { out } => cmd_export(&vault, &out),
         Command::List { search } => cmd_list(&vault, search),
         Command::Get {
             id,
@@ -260,14 +271,32 @@ fn cmd_import(path: &Path, csv: &Path, shred_source: bool) -> Result<()> {
         println!("note: shredding is best effort; on SSDs old blocks may survive");
     }
 
-    print_audit(&analyze::audit(&unlocked.vault));
+    print_audit(&analyze::audit(&unlocked.vault), None);
     Ok(())
 }
 
-fn cmd_audit(path: &Path, online: bool) -> Result<()> {
+fn cmd_export(path: &Path, out: &Path) -> Result<()> {
     let password = master_password("Master password: ")?;
     let unlocked = store::open(path, &password)?;
-    print_audit(&analyze::audit(&unlocked.vault));
+
+    eprintln!(
+        "warning: exporting passwords to plaintext CSV ({}); protect or shred this file after use",
+        out.display()
+    );
+    let csv_data = Zeroizing::new(import::export_csv(&unlocked.vault.items)?);
+    std::fs::write(out, csv_data.as_bytes())?;
+    println!(
+        "exported {} item(s) to {}",
+        unlocked.vault.items.len(),
+        out.display()
+    );
+    Ok(())
+}
+
+fn cmd_audit(path: &Path, online: bool, top: Option<usize>) -> Result<()> {
+    let password = master_password("Master password: ")?;
+    let unlocked = store::open(path, &password)?;
+    print_audit(&analyze::audit(&unlocked.vault), top);
 
     if online {
         let unique: HashSet<&str> = unlocked
@@ -470,9 +499,9 @@ fn cmd_generate(length: usize, symbols: bool, show: bool) -> Result<()> {
 fn cmd_passwd(path: &Path) -> Result<()> {
     let current = master_password("Current master password: ")?;
 
-    let new = rpassword::prompt_password("New master password: ")?;
+    let new = Zeroizing::new(rpassword::prompt_password("New master password: ")?);
     ensure_strong(&new)?;
-    let again = rpassword::prompt_password("Repeat new master password: ")?;
+    let again = Zeroizing::new(rpassword::prompt_password("Repeat new master password: ")?);
     if new != again {
         return Err(Error::Invalid("passwords do not match".into()));
     }
@@ -501,14 +530,15 @@ fn cmd_delete(path: &Path, id: &str, yes: bool) -> Result<()> {
     Ok(())
 }
 
-fn print_audit(report: &Audit) {
+fn print_audit(report: &Audit, top: Option<usize>) {
     println!("\n{} entries", report.total);
 
     if report.weak.is_empty() {
         println!("weak: none");
     } else {
         println!("weak ({}):", report.weak.len());
-        for finding in &report.weak {
+        let limit = top.unwrap_or(report.weak.len());
+        for finding in report.weak.iter().take(limit) {
             println!(
                 "  {}  {:<28} {}",
                 finding.id,
@@ -516,19 +546,26 @@ fn print_audit(report: &Audit) {
                 finding.reason
             );
         }
+        if limit < report.weak.len() {
+            println!("  ... ({} more)", report.weak.len() - limit);
+        }
     }
 
     if report.reused.is_empty() {
         println!("reused: none");
     } else {
         println!("reused ({} group(s)):", report.reused.len());
-        for group in &report.reused {
+        let limit = top.unwrap_or(report.reused.len());
+        for group in report.reused.iter().take(limit) {
             let names: Vec<String> = group
                 .items
                 .iter()
                 .map(|(id, title)| format!("{title} ({id})"))
                 .collect();
             println!("  {}", names.join(", "));
+        }
+        if limit < report.reused.len() {
+            println!("  ... ({} more group(s))", report.reused.len() - limit);
         }
     }
 }
@@ -558,21 +595,21 @@ fn read_clipboard() -> Result<String> {
         .map_err(|error| Error::Invalid(format!("clipboard: {error}")))
 }
 
-fn master_password(prompt: &str) -> Result<String> {
+fn master_password(prompt: &str) -> Result<Zeroizing<String>> {
     if let Some(password) = password_from_env() {
         return Ok(password);
     }
-    Ok(rpassword::prompt_password(prompt)?)
+    Ok(Zeroizing::new(rpassword::prompt_password(prompt)?))
 }
 
-fn new_master_password() -> Result<String> {
+fn new_master_password() -> Result<Zeroizing<String>> {
     if let Some(password) = password_from_env() {
         ensure_strong(&password)?;
         return Ok(password);
     }
-    let first = rpassword::prompt_password("New master password: ")?;
+    let first = Zeroizing::new(rpassword::prompt_password("New master password: ")?);
     ensure_strong(&first)?;
-    let second = rpassword::prompt_password("Repeat master password: ")?;
+    let second = Zeroizing::new(rpassword::prompt_password("Repeat master password: ")?);
     if first != second {
         return Err(Error::Invalid("passwords do not match".into()));
     }
@@ -581,10 +618,11 @@ fn new_master_password() -> Result<String> {
 
 /// `CIFRA_PASSWORD` exists for scripting and tests. It is deliberately
 /// undocumented on the command line so it does not become an easy habit.
-fn password_from_env() -> Option<String> {
+fn password_from_env() -> Option<Zeroizing<String>> {
     std::env::var("CIFRA_PASSWORD")
         .ok()
         .filter(|password| !password.is_empty())
+        .map(Zeroizing::new)
 }
 
 fn ensure_strong(password: &str) -> Result<()> {
@@ -610,4 +648,41 @@ fn truncate(value: &str, max: usize) -> String {
     }
     let head: String = value.chars().take(max.saturating_sub(1)).collect();
     format!("{head}…")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_export_subcommand() {
+        let cli = Cli::try_parse_from(["cifra", "export", "out.csv"]).unwrap();
+        match cli.command {
+            Command::Export { out } => assert_eq!(out, PathBuf::from("out.csv")),
+            _ => panic!("expected Export command"),
+        }
+    }
+
+    #[test]
+    fn parses_audit_top_flag() {
+        let cli = Cli::try_parse_from(["cifra", "audit", "--top", "5", "--online"]).unwrap();
+        match cli.command {
+            Command::Audit { online, top } => {
+                assert!(online);
+                assert_eq!(top, Some(5));
+            }
+            _ => panic!("expected Audit command"),
+        }
+    }
+
+    #[test]
+    fn parses_global_vault_flag_with_subcommands() {
+        let cli = Cli::try_parse_from(["cifra", "--vault", "my.vault", "list", "--search", "gh"])
+            .unwrap();
+        assert_eq!(cli.vault, Some(PathBuf::from("my.vault")));
+        match cli.command {
+            Command::List { search } => assert_eq!(search.as_deref(), Some("gh")),
+            _ => panic!("expected List command"),
+        }
+    }
 }

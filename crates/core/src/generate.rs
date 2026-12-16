@@ -53,6 +53,16 @@ fn pick(set: &str) -> char {
 }
 
 fn random_index(bound: usize) -> usize {
-    let bytes = random_bytes::<4>();
-    (u32::from_le_bytes(bytes) as usize) % bound
+    assert!(bound > 0 && bound <= u32::MAX as usize);
+    if bound == 1 {
+        return 0;
+    }
+    let bound_u32 = bound as u32;
+    let limit = u32::MAX - (u32::MAX % bound_u32);
+    loop {
+        let value = u32::from_le_bytes(random_bytes::<4>());
+        if value < limit {
+            return (value % bound_u32) as usize;
+        }
+    }
 }

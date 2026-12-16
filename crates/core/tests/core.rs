@@ -332,3 +332,126 @@ fn backup_collision_and_stale_writes_fail_closed() {
     assert!(std::fs::read(&path).unwrap() == existing);
     assert_eq!(std::fs::read(&bak).unwrap(), b"unrelated");
 }
+
+#[test]
+fn short_id_handles_short_and_utf8_ids() {
+    let mut item = Item::new("Test", "", "secret", "", "");
+    item.id = "abc".to_string();
+    assert_eq!(item.short_id(), "abc");
+
+    item.id = "äöüßäöüßxyz".to_string();
+    assert_eq!(item.short_id(), "äöüßäöüß");
+}
+
+#[test]
+fn parses_semicolon_csv_with_quoted_comma_in_header() {
+    let csv = b"\"name, display\";url;username;password;note\nGitHub;https://github.com;deniz;hunter2;work\n";
+    let rows = import::parse_csv(csv).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].url, "https://github.com");
+    assert_eq!(rows[0].username, "deniz");
+    assert_eq!(rows[0].password, "hunter2");
+    assert_eq!(rows[0].note, "work");
+}
+
+#[test]
+fn export_csv_roundtrip_with_special_characters() {
+    let items = vec![
+        Item::new(
+            "Work, \"Main\"",
+            "user@example.com",
+            "p@ss,word\"123",
+            "https://example.com?a=1&b=2",
+            "line1\nline2",
+        ),
+        Item::new("Simple", "alice", "s3cret", "https://alice.dev", ""),
+    ];
+
+    let exported = import::export_csv(&items).unwrap();
+    let parsed = import::parse_csv(exported.as_bytes()).unwrap();
+    assert_eq!(parsed.len(), 2);
+    assert_eq!(parsed[0].title, "Work, \"Main\"");
+    assert_eq!(parsed[0].username, "user@example.com");
+    assert_eq!(parsed[0].password, "p@ss,word\"123");
+    assert_eq!(parsed[0].url, "https://example.com?a=1&b=2");
+    assert_eq!(parsed[0].note, "line1\nline2");
+    assert_eq!(parsed[1].title, "Simple");
+}
+
+#[test]
+fn kdf_params_validate_rejects_invalid_values() {
+    let valid = cifra_core::crypto::KdfParams::new();
+    valid.validate().unwrap();
+
+    let mut bad_algo = valid.clone();
+    bad_algo.algo = "pbkdf2".into();
+    assert!(bad_algo.validate().is_err());
+
+    let mut zero_m = valid.clone();
+    zero_m.m_cost = 0;
+    assert!(zero_m.validate().is_err());
+
+    let mut huge_m = valid.clone();
+    huge_m.m_cost = 2 * 1024 * 1024;
+    assert!(huge_m.validate().is_err());
+
+    let mut zero_t = valid.clone();
+    zero_t.t_cost = 0;
+    assert!(zero_t.validate().is_err());
+
+    let mut huge_t = valid.clone();
+    huge_t.t_cost = 11;
+    assert!(huge_t.validate().is_err());
+
+    let mut zero_p = valid.clone();
+    zero_p.p_cost = 0;
+    assert!(zero_p.validate().is_err());
+
+    let mut huge_p = valid;
+    huge_p.p_cost = 9;
+    assert!(huge_p.validate().is_err());
+}
+
+#[test]
+fn backup_info_and_restore_backup_verify_and_restore() {
+    let (_dir, path) = temp_vault();
+    let key = cifra_core::generate::password(24, true);
+    store::init(&path, &key).unwrap();
+
+    // Missing backup fails.
+    assert!(store::backup_info(&path).is_err());
+    assert!(store::restore_backup(&path, &key).is_err());
+
+    // Save once to create `.bak` (containing the empty initial vault), then save a second edit.
+    let mut v = store::open(&path, &key).unwrap();
+    v.vault
+        .items
+        .push(Item::new("First", "u1", "p1", "", ""));
+    v.save(&path).unwrap();
+    v.vault
+        .items
+        .push(Item::new("Second", "u2", "p2", "", ""));
+    v.save(&path).unwrap();
+    drop(v);
+
+    let info = store::backup_info(&path).unwrap();
+    assert_eq!(info.version, 1);
+    assert!(info.size_bytes > 0);
+    assert!(info.path.ends_with("test.vault.bak"));
+
+    // Wrong password cannot restore and leaves current vault intact.
+    assert!(store::restore_backup(&path, "wrong-password-123").is_err());
+    assert_eq!(store::open(&path, &key).unwrap().vault.items.len(), 2);
+
+    // Correct password restores the backup (1 item) atomically over `path`.
+    store::restore_backup(&path, &key).unwrap();
+    let restored = store::open(&path, &key).unwrap();
+    assert_eq!(restored.vault.items.len(), 1);
+    assert_eq!(restored.vault.items[0].title, "First");
+
+    // Restored vault is a normal vault (not marked as `cifra_backup`), and unrelated `.bak` is rejected.
+    let bak = path.with_extension("vault.bak");
+    std::fs::write(&bak, std::fs::read(&path).unwrap()).unwrap();
+    assert!(store::backup_info(&path).is_err());
+    assert!(store::restore_backup(&path, &key).is_err());
+}

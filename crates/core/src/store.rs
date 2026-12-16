@@ -11,7 +11,7 @@
 
 use std::fs;
 use std::io::{Seek, SeekFrom, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine;
@@ -98,12 +98,10 @@ impl Unlocked {
             Ok(())
         };
         check()?;
-        let mut name = path.as_os_str().to_os_string();
-        name.push(".bak");
-        let backup = Path::new(&name);
+        let backup = backup_path(path);
         let exists = backup.try_exists()?;
         if exists {
-            let existing: VaultFile = serde_json::from_slice(&fs::read(backup)?)
+            let existing: VaultFile = serde_json::from_slice(&fs::read(&backup)?)
                 .map_err(|_| Error::Invalid("Backup path contains an unrelated file.".into()))?;
             if existing.cifra_backup != Some(true) || existing.version != FORMAT_VERSION {
                 return Err(Error::Invalid(
@@ -117,7 +115,7 @@ impl Unlocked {
             serde_json::from_slice(previous)?
         };
         snapshot.cifra_backup = Some(true);
-        atomic_write(backup, &serde_json::to_vec_pretty(&snapshot)?, exists)?;
+        atomic_write(&backup, &serde_json::to_vec_pretty(&snapshot)?, exists)?;
         check()?;
         atomic_write(path, &bytes, true)?;
         self.saved = Some(bytes);
@@ -165,6 +163,70 @@ pub fn open(path: &Path, password: &str) -> Result<Unlocked> {
         )));
     }
 
+    let (key, vault) = decrypt_vault_file(&file, password)?;
+
+    Ok(Unlocked {
+        saved: Some(raw),
+        vault,
+        kdf: file.kdf,
+        key,
+    })
+}
+
+/// Metadata describing a verified `.bak` vault snapshot.
+#[derive(Debug, Clone, Serialize)]
+pub struct BackupInfo {
+    pub path: PathBuf,
+    pub version: u32,
+    pub size_bytes: u64,
+}
+
+/// Verify that `<path>.bak` exists and is a recognized Cifra backup, returning its metadata.
+pub fn backup_info(path: &Path) -> Result<BackupInfo> {
+    let backup = backup_path(path);
+    let (raw, file) = read_verified_backup(&backup)?;
+    Ok(BackupInfo {
+        path: backup,
+        version: file.version,
+        size_bytes: raw.len() as u64,
+    })
+}
+
+/// Verify `<path>.bak`, decrypt it with `password` to confirm integrity, and
+/// atomically restore it over `path`.
+pub fn restore_backup(path: &Path, password: &str) -> Result<()> {
+    let backup = backup_path(path);
+    let (_raw, mut file) = read_verified_backup(&backup)?;
+    let (_key, _vault) = decrypt_vault_file(&file, password)?;
+
+    file.cifra_backup = None;
+    let restored = serde_json::to_vec_pretty(&file)?;
+    let replace = path.try_exists()?;
+    atomic_write(path, &restored, replace)
+}
+
+fn backup_path(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(".bak");
+    PathBuf::from(name)
+}
+
+fn read_verified_backup(backup: &Path) -> Result<(Vec<u8>, VaultFile)> {
+    let raw = fs::read(backup).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => Error::VaultNotFound(backup.to_path_buf()),
+        _ => Error::Io(e),
+    })?;
+    let file: VaultFile = serde_json::from_slice(&raw)
+        .map_err(|_| Error::Invalid("Backup path contains an unrecognized file.".into()))?;
+    if file.cifra_backup != Some(true) || file.version != FORMAT_VERSION {
+        return Err(Error::Invalid(
+            "Refusing to use an unrecognized backup.".into(),
+        ));
+    }
+    Ok((raw, file))
+}
+
+fn decrypt_vault_file(file: &VaultFile, password: &str) -> Result<(Key, Vault)> {
     let key = crypto::derive_key(password, &file.kdf)?;
     let ciphertext = B64
         .decode(&file.data)
@@ -174,13 +236,7 @@ pub fn open(path: &Path, password: &str) -> Result<Unlocked> {
     let vault: Vault = serde_json::from_slice(&plaintext)
         .map_err(|e| Error::Corrupted(format!("vault payload is unreadable: {e}")))?;
     plaintext.zeroize();
-
-    Ok(Unlocked {
-        saved: Some(raw),
-        vault,
-        kdf: file.kdf,
-        key,
-    })
+    Ok((key, vault))
 }
 
 /// Re-encrypt the vault under a new master password, with a fresh salt.
