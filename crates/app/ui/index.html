@@ -32,7 +32,10 @@
       <form id="lock-form" class="lock-form" novalidate>
         <div class="field">
           <label for="vault-path">Vault file</label>
-          <input id="vault-path" type="text" spellcheck="false" autocomplete="off" placeholder="C:\path\to\vault" />
+          <div class="input-row">
+            <input id="vault-path" type="text" spellcheck="false" autocomplete="off" placeholder="C:\path\to\vault" />
+            <button id="browse-vault-btn" class="btn ghost" type="button">Browse…</button>
+          </div>
         </div>
         <div class="field">
           <label id="password-label" for="master-password">Master password</label>
@@ -47,7 +50,7 @@
         <button id="unlock-btn" class="btn primary block" type="submit">Unlock vault</button>
       </form>
 
-      <button id="create-vault-btn" class="btn link" type="button" hidden>No vault here? Create a new one</button>
+      <button id="create-vault-btn" class="btn link" type="button">Create a new vault</button>
       <p class="lock-foot">Stored on this device &middot; AES-256-GCM</p>
     </div>
   </section>
@@ -85,6 +88,7 @@
           <div class="list-meta">
             <strong>Logins</strong><span id="item-count" aria-live="polite">0 entries</span>
             <button type="button" id="sort-logins" aria-pressed="false" title="Sort by name">A–Z ↓</button>
+            <button type="button" id="import-csv" title="Import a Brave, Chrome or Firefox CSV export">Import CSV</button>
           </div>
           <div class="filters" role="group" aria-label="Filter logins">
             <button type="button" data-filter="all" aria-pressed="true">All</button>

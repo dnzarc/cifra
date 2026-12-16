@@ -20,4 +20,5 @@ tauri = { version = "2", features = [] }
 serde.workspace = true
 serde_json.workspace = true
 arboard = "3"
+tauri-plugin-dialog = "2"
 url = "2"

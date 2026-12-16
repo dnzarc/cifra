@@ -130,6 +130,12 @@ pub fn init(path: &Path, password: &str) -> Result<()> {
     if path.exists() {
         return Err(Error::VaultExists(path.to_path_buf()));
     }
+    if let Some(parent) = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
+        fs::create_dir_all(parent)?;
+    }
     let kdf = KdfParams::new();
     let key = crypto::derive_key(password, &kdf)?;
     Unlocked {

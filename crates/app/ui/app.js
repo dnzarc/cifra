@@ -23,6 +23,7 @@
     audit: null,
     breaches: null,
     mode: "unlock",
+    vaultExists: false,
     deleteArmed: false
   };
 
@@ -66,6 +67,9 @@
       return { path: "C:\\Vaults\\Personal.vault", exists: true, unlocked: true };
     }
     if (cmd === "create_vault") return { path: args.path || "", exists: true, unlocked: true };
+    if (cmd === "plugin:dialog|save") return "C:\\Users\\you\\Documents\\Cifra\\demo.vault";
+    if (cmd === "plugin:dialog|open") return "C:\\Vaults\\Personal.vault";
+    if (cmd === "import_csv") return { added: 2, skipped: 1, total: mockItems.length + 2 };
     if (cmd === "lock") return null;
     if (cmd === "list_items") return mockItems.map(mockView);
     if (cmd === "reveal") {
@@ -212,6 +216,32 @@
     $("master-password").focus();
   });
 
+  on("browse-vault-btn", "click", async function () {
+    var current = $("vault-path").value.trim();
+    var creating = state.mode === "create" || !state.vaultExists;
+    var options = {
+      title: creating ? "Save new vault file" : "Open vault file",
+      defaultPath: current || undefined,
+      filters: [{ name: "Cifra vault", extensions: ["vault"] }]
+    };
+    try {
+      var chosen;
+      if (creating) {
+        chosen = await dispatch("plugin:dialog|save", { options: options });
+      } else {
+        options.multiple = false;
+        options.directory = false;
+        chosen = await dispatch("plugin:dialog|open", { options: options });
+      }
+      if (typeof chosen !== "string" || !chosen) return;
+      if (creating && !/\.vault$/i.test(chosen)) chosen += ".vault";
+      $("vault-path").value = chosen;
+      showVaultName(chosen);
+    } catch (error) {
+      toast("Could not open file dialog: " + messageOf(error));
+    }
+  });
+
   on("lock-form", "submit", async function (event) {
     event.preventDefault();
     $("lock-error").hidden = true;
@@ -233,6 +263,7 @@
         info = await invoke("unlock", { password: password, path: path || null });
       }
       if (info && info.path) { showVaultName(info.path); }
+      if (info) state.vaultExists = !!info.exists;
       await enterApp();
     } catch (error) {
       showLockError(messageOf(error));
@@ -308,6 +339,32 @@
     renderList();
     renderAudit();
   }
+
+  on("import-csv", "click", async function () {
+    var button = $("import-csv");
+    button.disabled = true;
+    try {
+      var chosen = await dispatch("plugin:dialog|open", { options: {
+        title: "Import passwords CSV",
+        multiple: false,
+        directory: false,
+        filters: [{ name: "CSV export", extensions: ["csv", "cvs"] }]
+      }});
+      if (typeof chosen !== "string" || !chosen) return;
+      var result = await invoke("import_csv", { csvPath: chosen });
+      await refreshAll();
+      if (!state.selectedId && state.items.length) selectItem(state.items[0].id);
+      if (result && result.added) {
+        toast("Imported " + result.added + " entries" + (result.skipped ? ", skipped " + result.skipped + " duplicate(s)" : "") + ". Delete the CSV when done.");
+      } else {
+        toast("No new entries imported" + (result && result.skipped ? " (" + result.skipped + " duplicate(s))" : ""));
+      }
+    } catch (error) {
+      toast("Import failed: " + messageOf(error));
+    } finally {
+      button.disabled = false;
+    }
+  });
 
   function showVaultName(path) {
     $("vault-name").textContent = path.replaceAll(String.fromCharCode(92), "/").split("/").pop();
@@ -956,10 +1013,9 @@
     try {
       var info = await invoke("vault_info");
       $("vault-path").value = info.path || "";
+      state.vaultExists = !!info.exists;
       showVaultName(info.path || "");
-      if (info.exists) {
-        $("create-vault-btn").hidden = true;
-      }
+      $("create-vault-btn").hidden = false;
     } catch (error) {
       // leave the path empty; the user can still type one
     }

@@ -20,15 +20,8 @@ use clap::{Parser, Subcommand};
 )]
 struct Cli {
     /// Path to the vault file
-    #[arg(
-        short,
-        long,
-        global = true,
-        env = "CIFRA_VAULT",
-        default_value = "cifra.vault",
-        value_name = "FILE"
-    )]
-    vault: PathBuf,
+    #[arg(short, long, global = true, env = "CIFRA_VAULT", value_name = "FILE")]
+    vault: Option<PathBuf>,
 
     #[command(subcommand)]
     command: Command,
@@ -166,22 +159,23 @@ fn main() -> ExitCode {
 }
 
 fn run(cli: Cli) -> Result<()> {
+    let vault = cifra_core::config::resolve_vault_path(cli.vault.as_deref());
     match cli.command {
-        Command::Init => cmd_init(&cli.vault),
-        Command::Import { csv, shred_source } => cmd_import(&cli.vault, &csv, shred_source),
-        Command::Audit { online } => cmd_audit(&cli.vault, online),
-        Command::List { search } => cmd_list(&cli.vault, search),
+        Command::Init => cmd_init(&vault),
+        Command::Import { csv, shred_source } => cmd_import(&vault, &csv, shred_source),
+        Command::Audit { online } => cmd_audit(&vault, online),
+        Command::List { search } => cmd_list(&vault, search),
         Command::Get {
             id,
             show,
             clear_after,
-        } => cmd_get(&cli.vault, &id, show, clear_after),
+        } => cmd_get(&vault, &id, show, clear_after),
         Command::Add {
             title,
             username,
             url,
             note,
-        } => cmd_add(&cli.vault, title, username, url, note),
+        } => cmd_add(&vault, title, username, url, note),
         Command::Update {
             id,
             title,
@@ -191,7 +185,7 @@ fn run(cli: Cli) -> Result<()> {
             password,
             from_clipboard,
         } => cmd_update(
-            &cli.vault,
+            &vault,
             &id,
             UpdateFields {
                 title,
@@ -207,8 +201,8 @@ fn run(cli: Cli) -> Result<()> {
             no_symbols,
             show,
         } => cmd_generate(length, !no_symbols, show),
-        Command::Passwd => cmd_passwd(&cli.vault),
-        Command::Delete { id, yes } => cmd_delete(&cli.vault, &id, yes),
+        Command::Passwd => cmd_passwd(&vault),
+        Command::Delete { id, yes } => cmd_delete(&vault, &id, yes),
     }
 }
 

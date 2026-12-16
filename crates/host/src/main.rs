@@ -2,7 +2,8 @@ use cifra_core::store;
 use serde::{Deserialize, Serialize};
 use std::{
     io::{self, Read, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
+    process::Command,
 };
 use zeroize::{Zeroize, Zeroizing};
 
@@ -121,13 +122,114 @@ fn session(path: &std::path::Path, r: &mut impl Read, w: &mut impl Write) -> Opt
         site = next;
     }
 }
+const HOST_NAME: &str = "dev.cifra.host";
+const EXTENSION_ID: &str = "bojdpckdddmlpgbfinpakdmcpfpeodcm";
+const REG_KEY: &str = r"HKCU\Software\Google\Chrome\NativeMessagingHosts\dev.cifra.host";
+
+fn manifest_for(exe: &Path) -> serde_json::Value {
+    serde_json::json!({
+        "name": HOST_NAME,
+        "description": "Cifra local vault",
+        "path": exe.to_string_lossy(),
+        "type": "stdio",
+        "allowed_origins": [format!("chrome-extension://{EXTENSION_ID}/")],
+    })
+}
+
+fn manifest_file(exe: &Path) -> PathBuf {
+    exe.parent()
+        .map(|dir| dir.join(format!("{HOST_NAME}.json")))
+        .unwrap_or_else(|| PathBuf::from(format!("{HOST_NAME}.json")))
+}
+
+fn current_exe() -> Result<PathBuf, String> {
+    let exe = std::env::current_exe().map_err(|error| error.to_string())?;
+    let exe = exe.canonicalize().unwrap_or(exe);
+    let text = exe.to_string_lossy();
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        return Ok(PathBuf::from(format!(r"\\{rest}")));
+    }
+    if let Some(rest) = text.strip_prefix(r"\\?\") {
+        return Ok(PathBuf::from(rest));
+    }
+    Ok(exe)
+}
+
+fn register() -> Result<(), String> {
+    let exe = current_exe()?;
+    let manifest = manifest_file(&exe);
+    let bytes =
+        serde_json::to_vec_pretty(&manifest_for(&exe)).map_err(|error| error.to_string())?;
+    std::fs::write(&manifest, bytes)
+        .map_err(|error| format!("cannot write {}: {error}", manifest.display()))?;
+    let output = Command::new("reg")
+        .args([
+            "add",
+            REG_KEY,
+            "/ve",
+            "/t",
+            "REG_SZ",
+            "/d",
+            &manifest.to_string_lossy(),
+            "/f",
+        ])
+        .output()
+        .map_err(|error| format!("cannot run reg.exe: {error}"))?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+    }
+    Ok(())
+}
+
+fn unregister() -> Result<(), String> {
+    let exe = current_exe()?;
+    let manifest = manifest_file(&exe);
+    let query = Command::new("reg")
+        .args(["query", REG_KEY, "/ve"])
+        .output()
+        .ok();
+    let registered = query
+        .map(|output| {
+            String::from_utf8_lossy(&output.stdout)
+                .to_lowercase()
+                .contains("dev.cifra.host.json")
+        })
+        .unwrap_or(false);
+    if registered {
+        let output = Command::new("reg")
+            .args(["delete", REG_KEY, "/f"])
+            .output()
+            .map_err(|error| error.to_string())?;
+        if !output.status.success() {
+            return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+        }
+    }
+    let _ = std::fs::remove_file(&manifest);
+    Ok(())
+}
+
 fn main() {
-    let Some(path) = std::env::var_os("CIFRA_VAULT")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-    else {
+    match std::env::args().nth(1).as_deref() {
+        Some("--register") => {
+            if let Err(error) = register() {
+                eprintln!("register failed: {error}");
+                std::process::exit(1);
+            }
+            return;
+        }
+        Some("--unregister") => {
+            if let Err(error) = unregister() {
+                eprintln!("unregister failed: {error}");
+                std::process::exit(1);
+            }
+            return;
+        }
+        _ => {}
+    }
+    let path = cifra_core::config::resolve_vault_path(None);
+    if !path.is_absolute() {
         return;
-    };
+    }
     session(&path, &mut io::stdin().lock(), &mut io::stdout().lock());
 }
 
@@ -184,6 +286,20 @@ mod tests {
         assert!(read::<Vec<(String, String)>>(&mut data).unwrap().is_empty());
         assert!(data.is_empty());
     }
+    #[test]
+    fn manifest_shape() {
+        let exe = PathBuf::from(r"C:\Program Files\Cifra\cifra-host.exe");
+        let value = manifest_for(&exe);
+        assert_eq!(value["name"], HOST_NAME);
+        assert_eq!(value["type"], "stdio");
+        assert_eq!(value["path"], r"C:\Program Files\Cifra\cifra-host.exe");
+        assert_eq!(
+            value["allowed_origins"][0],
+            format!("chrome-extension://{EXTENSION_ID}/")
+        );
+        assert!(manifest_file(&exe).ends_with("dev.cifra.host.json"));
+    }
+
     #[test]
     fn selection() {
         let dir = tempfile::tempdir().unwrap();

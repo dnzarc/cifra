@@ -10,7 +10,7 @@ no server, no account. Rust core + CLI + Tauri v2 desktop UI. Tagline:
 "Local-first encrypted password vault with honest auditing."
 
 - Repo: local git checkout, branch `main`
-- Workspace version 0.2.0, Rust 2021, cargo 1.100, MSVC toolchain
+- Workspace version 0.2.1, Rust 2021, cargo 1.100, MSVC toolchain
 - Non-goals: cloud sync, telemetry, anything that sends vault data off the machine
 
 ## 2. Current status (2026-12-16)
@@ -131,14 +131,37 @@ prompts for the new password twice and enforces 12+ chars).
 
 - Tauri v2. `tauri.conf.json`: productName "Cifra", identifier dev.cifra.app,
   frontendDist "ui", withGlobalTauri true, window 1040x690 (min 940x600),
-  bundle.active false, bundle.icon ["icons/icon.ico"].
+  bundle.active true, targets ["nsis"], installMode currentUser,
+  installerHooks "./installer-hooks.nsh", resources map to
+  ../../target/release/{cifra-host.exe,cifra.exe} plus ../../extension -> extension/.
+  icons: icons/icon.ico. Capability `capabilities/default.json` grants
+  core:default, dialog:allow-open, dialog:allow-save; `tauri-plugin-dialog` init
+  in main.rs (UI calls `plugin:dialog|save` / `plugin:dialog|open` directly).
 - `src/main.rs` state: `AppState { path: Mutex<PathBuf>, unlocked: idle::IdleVault<Unlocked> }`.
   Commands (registered in invoke_handler): vault_info, desktop_activity(minutes), unlock(password, path?),
   create_vault(password, path?), lock, list_items, reveal(id), update_item(id, title?,
   username?, url?, note?, password?), open_change_page(id), password_change(id, action, length?, symbols?), restore_password(id, index), delete_item(id), copy_password(id, clear_after),
   copy_text(text, clear_after), generate_password(length, symbols), audit_report,
-  check_breaches (async, wraps the HTTP in tauri::async_runtime::spawn_blocking).
-  In JS the arguments are camelCase (clearAfter). vault path defaults from `CIFRA_VAULT`.
+  import_csv(csv_path) -> {added, skipped, total} (dedupes by username+url, saves,
+  truncates on save failure), check_breaches (async, wraps the HTTP in
+  tauri::async_runtime::spawn_blocking). UI "Import CSV" button opens plugin:dialog|open
+  with csv/cvs filters then calls import_csv; mockInvoke covers it.
+  In JS the arguments are camelCase (clearAfter). vault path: explicit path arg >
+  `CIFRA_VAULT` > saved config `%APPDATA%\Cifra\config.json` > Documents\Cifra\cifra.vault
+  (see core::config; `CIFRA_CONFIG` overrides the config file path). unlock/create
+  persist the path after success. UI Browse button uses native dialogs.
+- Installer: `npx --yes @tauri-apps/cli@2 build --bundles nsis` from crates/app
+  (use the LTO=false env workaround; build workspace release first so the
+  resource exes exist). Output target/release/bundle/nsis/Cifra_0.2.1_x64-setup.exe.
+  NSIS installs per-user to %LOCALAPPDATA%\Cifra, creates shortcuts, copies
+  cifra.exe/cifra-host.exe/extension. `installer-hooks.nsh` runs
+  `cifra-host.exe --register` post-install and `--unregister` pre-uninstall.
+- Host flags: `cifra-host.exe --register` writes sibling dev.cifra.host.json and
+  HKCU\Software\Google\Chrome\NativeMessagingHosts\dev.cifra.host via reg.exe;
+  `--unregister` removes both when the key points to dev.cifra.host.json. Without
+  flags the host runs the native messaging loop and resolves the vault with
+  core::config (env > config > Documents) requiring an absolute path.
+  current_exe strips the Windows \\?\ verbatim prefix before writing the manifest.
 - UI: index.html + styles.css + app.js, no build step. If `window.__TAURI__` is absent
   (file opened in a normal browser), app.js falls back to `mockInvoke`: demo mode,
   master password `demo`, five fake items. Any new Tauri command must get a mock
@@ -172,6 +195,17 @@ workaround that worked was an env override with a single fast profile:
 ~~~powershell
 cmd /c "set CARGO_PROFILE_RELEASE_LTO=false&& set CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16&& cargo build --release --workspace --offline 2>&1"
 ~~~
+
+Build the installer (run inside crates\app):
+
+~~~powershell
+npx --yes @tauri-apps/cli@2 build --bundles nsis
+~~~
+
+Output: target/release/bundle/nsis/Cifra_0.2.1_x64-setup.exe. Silent install test:
+`Cifra_0.2.1_x64-setup.exe /S`, uninstall via
+`%LOCALAPPDATA%\Cifra\uninstall.exe /S` (wait for the relaunched uninstaller).
+The installer registers the native host in HKCU and must leave vaults/config alone.
 
 Output is ~1 MB larger, same behaviour. Also note: cargo stdout/stderr is silent
 while it is blocked, so check process CPU (rustc should be busy) if a build

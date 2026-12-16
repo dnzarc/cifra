@@ -2,13 +2,16 @@
 
 mod idle;
 mod navigation;
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::Duration;
 
 use cifra_core::analyze;
 use cifra_core::breach;
+use cifra_core::config;
 use cifra_core::generate;
+use cifra_core::import;
 use cifra_core::model::Item;
 use cifra_core::store::{self, Unlocked};
 use serde::Serialize;
@@ -29,9 +32,19 @@ impl AppState {
 }
 
 fn default_vault_path() -> PathBuf {
-    match std::env::var("CIFRA_VAULT") {
-        Ok(value) if !value.trim().is_empty() => PathBuf::from(value),
-        _ => PathBuf::from("cifra.vault"),
+    config::resolve_vault_path(None)
+}
+
+fn chosen_path(state: &State<AppState>, path: Option<String>) -> Result<PathBuf, String> {
+    match path {
+        Some(value) => {
+            let trimmed = value.trim();
+            if trimmed.is_empty() {
+                return Err("vault path is empty".to_string());
+            }
+            Ok(PathBuf::from(trimmed))
+        }
+        None => state.path.lock().map(|p| p.clone()).map_err(|_| busy()),
     }
 }
 
@@ -144,16 +157,11 @@ fn unlock(
     password: String,
     path: Option<String>,
 ) -> Result<VaultInfo, String> {
-    if let Some(path) = path {
-        let trimmed = path.trim();
-        if trimmed.is_empty() {
-            return Err("vault path is empty".to_string());
-        }
-        *state.path.lock().map_err(|_| busy())? = PathBuf::from(trimmed);
-    }
-    let path = state.path.lock().map_err(|_| busy())?.clone();
+    let path = chosen_path(&state, path)?;
     let unlocked = store::open(&path, &password).map_err(|error| error.to_string())?;
     state.unlocked.lock()?.begin(unlocked);
+    *state.path.lock().map_err(|_| busy())? = path.clone();
+    let _ = config::save_vault_path(&path);
     Ok(info_for(&state))
 }
 
@@ -166,17 +174,12 @@ fn create_vault(
     if password.chars().count() < 12 {
         return Err("master password must be at least 12 characters".to_string());
     }
-    if let Some(path) = path {
-        let trimmed = path.trim();
-        if trimmed.is_empty() {
-            return Err("vault path is empty".to_string());
-        }
-        *state.path.lock().map_err(|_| busy())? = PathBuf::from(trimmed);
-    }
-    let path = state.path.lock().map_err(|_| busy())?.clone();
+    let path = chosen_path(&state, path)?;
     store::init(&path, &password).map_err(|error| error.to_string())?;
     let unlocked = store::open(&path, &password).map_err(|error| error.to_string())?;
     state.unlocked.lock()?.begin(unlocked);
+    *state.path.lock().map_err(|_| busy())? = path.clone();
+    let _ = config::save_vault_path(&path);
     Ok(info_for(&state))
 }
 
@@ -418,6 +421,63 @@ fn audit_report(state: State<AppState>) -> Result<AuditView, String> {
     })
 }
 
+#[derive(Serialize)]
+struct ImportView {
+    added: usize,
+    skipped: usize,
+    total: usize,
+}
+
+#[tauri::command]
+fn import_csv(state: State<AppState>, csv_path: String) -> Result<ImportView, String> {
+    let path = state.path.lock().map_err(|_| busy())?.clone();
+    let mut guard = state.unlocked.lock()?;
+    let unlocked = guard
+        .value
+        .as_mut()
+        .ok_or_else(|| "the vault is locked".to_string())?;
+    let bytes = std::fs::read(&csv_path).map_err(|error| error.to_string())?;
+    let rows = import::parse_csv(&bytes).map_err(|error| error.to_string())?;
+    if rows.is_empty() {
+        return Err("the CSV contained no entries".to_string());
+    }
+    let mut seen: HashSet<(String, String)> = unlocked
+        .vault
+        .items
+        .iter()
+        .map(|item| (item.username.to_lowercase(), item.url.to_lowercase()))
+        .collect();
+    let original_len = unlocked.vault.items.len();
+    let mut added = 0;
+    let mut skipped = 0;
+    for row in rows {
+        let key = (row.username.to_lowercase(), row.url.to_lowercase());
+        if !seen.insert(key) {
+            skipped += 1;
+            continue;
+        }
+        unlocked.vault.items.push(Item::new(
+            row.title,
+            row.username,
+            row.password,
+            row.url,
+            row.note,
+        ));
+        added += 1;
+    }
+    if added > 0 {
+        if let Err(error) = unlocked.save(&path) {
+            unlocked.vault.items.truncate(original_len);
+            return Err(error.to_string());
+        }
+    }
+    Ok(ImportView {
+        added,
+        skipped,
+        total: unlocked.vault.items.len(),
+    })
+}
+
 #[tauri::command]
 async fn check_breaches(state: State<'_, AppState>) -> Result<Vec<BreachView>, String> {
     let vault = with_vault(&state, |unlocked| Ok(unlocked.vault.clone()))?;
@@ -437,6 +497,7 @@ async fn check_breaches(state: State<'_, AppState>) -> Result<Vec<BreachView>, S
 
 fn main() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .manage(AppState::new())
         .invoke_handler(tauri::generate_handler![
             vault_info,
@@ -455,6 +516,7 @@ fn main() {
             copy_text,
             generate_password,
             audit_report,
+            import_csv,
             check_breaches
         ])
         .run(tauri::generate_context!())

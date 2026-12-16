@@ -5,6 +5,7 @@
 
 pub mod analyze;
 pub mod breach;
+pub mod config;
 pub mod crypto;
 pub mod error;
 pub mod generate;

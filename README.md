@@ -47,6 +47,29 @@ If the LTO link stalls on Windows, a non-LTO release build works as a fallback:
 cmd /c "set CARGO_PROFILE_RELEASE_LTO=false&& set CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16&& cargo build --release --workspace"
 ```
 
+### Windows installer
+
+Build the workspace first (see above), then run the Tauri bundler from `crates/app`:
+
+```powershell
+cd crates\app
+npx --yes @tauri-apps/cli@2 build --bundles nsis
+```
+
+The per-user NSIS installer is written to
+`target\release\bundle\nsis\Cifra_<version>_x64-setup.exe`. It installs to
+`%LOCALAPPDATA%\Cifra`, adds Start Menu and desktop shortcuts, includes
+`cifra.exe`, `cifra-host.exe` and `extension/`, and registers the native
+messaging host for the current user (`cifra-host.exe --register` on install,
+`--unregister` on uninstall). It does not touch vault files or the config file.
+The installer is unsigned, so SmartScreen may warn.
+
+Vault location resolution: an explicit `--vault` argument wins, then the
+`CIFRA_VAULT` environment variable, then the last path saved in
+`%APPDATA%\Cifra\config.json`, then `Documents\Cifra\cifra.vault`. The desktop
+app saves the path after a successful unlock or create, and its `Browse…`
+button uses the native file dialog.
+
 ### Pre-release package
 
 The `v0.2.0-alpha.1` GitHub pre-release ships a Windows x64 zip with:
@@ -64,7 +87,9 @@ restart the browser.
 
 ## Usage
 
-Set `CIFRA_VAULT` once to skip typing `--vault` every time:
+Without `--vault` or `CIFRA_VAULT`, Cifra uses the path saved by the desktop
+app in `%APPDATA%\Cifra\config.json`, falling back to
+`Documents\Cifra\cifra.vault`. Override it for the current session with:
 
 ```sh
 setx CIFRA_VAULT "C:\Users\you\my.vault"
@@ -100,9 +125,10 @@ cifra update 57e10099 --title "GitHub Work" --username deniz@work
 
 ## Desktop app
 
-The Tauri window wraps the same core. It reads `CIFRA_VAULT` for the vault path
-and offers the vault list, detail view, password rotation (generate, copy, save)
-and the audit panel.
+The Tauri window wraps the same core. It reads the vault path from the
+resolver above and offers the vault list, detail view, **Import CSV** (Brave,
+Chrome or Firefox export, duplicates skipped by username+URL; the source CSV is
+left on disk), password rotation (generate, copy, save) and the audit panel.
 
 ```sh
 cargo run -p cifra-app
@@ -161,20 +187,20 @@ MIT
 ### Brave and Chrome autofill (experimental, Windows)
 
 Use a disposable test vault and a separate browser profile during development.
-Build with `cargo build -p cifra-host`. Open brave://extensions or chrome://extensions,
-enable Developer mode and load the unpacked extension directory. The manifest
-public key fixes the ID at bojdpckdddmlpgbfinpakdmcpfpeodcm. Remove an older
-unpacked copy if its ID differs. Run from the repository root.
+Open brave://extensions or chrome://extensions, enable Developer mode and
+load the unpacked `extension` folder (the installer puts it in
+`%LOCALAPPDATA%\Cifra\extension`). The manifest public key fixes the ID at
+bojdpckdddmlpgbfinpakdmcpfpeodcm. Remove an older unpacked copy if its ID
+differs. The installer already registers the host; for a repository checkout
+build `cargo build -p cifra-host` and either run `cifra-host.exe --register`
+or `.\register-chrome.ps1`.
 
-~~~powershell
-.\register-chrome.ps1
-~~~
-
-This registers the debug executable for the current Windows user under
-HKCU\Software\Google\Chrome\NativeMessagingHosts\dev.cifra.host.
-Remove that registry key and the extension to uninstall. Rebuild after cargo clean.
-Chrome must inherit CIFRA_VAULT pointing to an absolute test vault path.
-Fully exit Chrome before restarting with a different environment.
+Native host registration lives under
+HKCU\Software\Google\Chrome\NativeMessagingHosts\dev.cifra.host and points to
+`cifra-host.exe` plus a sibling `dev.cifra.host.json` manifest. Uninstall
+removes both. The host resolves the vault from `CIFRA_VAULT`, then the saved
+config, then the default Documents path, and requires an absolute path.
+Fully exit Chrome/Brave after changing the vault path or environment.
 
 Open a trusted HTTPS login page, click Cifra, verify the origin, unlock in
 the extension popup and choose one account within 60 seconds. The popup
