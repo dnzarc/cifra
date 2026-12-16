@@ -113,6 +113,7 @@
           </div>
           <div class="filters" role="group" aria-label="Filter logins">
             <button type="button" data-filter="all" aria-pressed="true">All</button>
+            <button type="button" data-filter="favorites" aria-pressed="false"><span class="filter-label" data-i18n="filter_favorites">Favorites</span> <span id="favorites-count"></span></button>
             <button type="button" data-filter="review" aria-pressed="false" title="Weak or reused passwords">Review <span id="review-count"></span></button>
             <button type="button" data-filter="pending" aria-pressed="false">Pending <span id="pending-count"></span></button>
           </div>
@@ -156,6 +157,7 @@
                 <p id="detail-url" class="detail-url"></p>
               </div>
               <div class="detail-head-actions">
+                <button id="btn-favorite" class="btn ghost small fav-btn" type="button" aria-pressed="false" aria-label="Add to favorites" title="Add to favorites">&#9734;</button>
                 <button id="btn-edit" class="btn ghost small" type="button">Edit</button>
                 <button id="btn-delete" class="btn danger-ghost small" type="button">Delete</button>
               </div>

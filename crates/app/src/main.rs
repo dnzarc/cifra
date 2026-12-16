@@ -89,6 +89,7 @@ fn info_for(state: &AppState) -> VaultInfo {
 struct ItemView {
     change_page: Option<navigation::Destination>,
     pending: bool,
+    favorite: bool,
     history_dates: Vec<u64>,
     id: String,
     short_id: String,
@@ -104,6 +105,7 @@ impl ItemView {
             id: item.id.clone(),
             change_page: navigation::resolve(&item.url),
             pending: item.pending_password().is_some(),
+            favorite: item.favorite,
             history_dates: item.history_dates(),
             short_id: item.short_id().to_string(),
             title: item.title.clone(),
@@ -412,6 +414,27 @@ fn restore_password(state: State<AppState>, id: String, index: usize) -> Result<
 }
 
 #[tauri::command]
+fn toggle_favorite(state: State<AppState>, id: String) -> Result<ItemView, String> {
+    let path = state.path.lock().map_err(|_| busy())?.clone();
+    let mut guard = state.unlocked.lock()?;
+    let unlocked = guard
+        .value
+        .as_mut()
+        .ok_or_else(|| "the vault is locked".to_string())?;
+    unlocked
+        .edit_item(&path, &id, |item| {
+            item.favorite = !item.favorite;
+            Ok(())
+        })
+        .map_err(|e| e.to_string())?;
+    unlocked
+        .vault
+        .find(&id)
+        .map(ItemView::from_item)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn delete_item(state: State<AppState>, id: String) -> Result<(), String> {
     let path = state.path.lock().map_err(|_| busy())?.clone();
     let mut guard = state.unlocked.lock()?;
@@ -687,6 +710,7 @@ fn main() {
             navigation::open_change_page,
             password_change,
             restore_password,
+            toggle_favorite,
             delete_item,
             copy_password,
             copy_text,

@@ -100,7 +100,12 @@
       export_title: "Export passwords to CSV",
       export_warning: "Warning: The exported CSV file contains all your passwords in unencrypted plaintext. Anyone with access to this file can read them. Delete the file after use.",
       export_confirm: "Choose file & export",
-      cancel: "Cancel"
+      cancel: "Cancel",
+      filter_favorites: "Favorites",
+      favorite_action: "Add to favorites",
+      unfavorite_action: "Remove from favorites",
+      favorite_label: "Favorite",
+      empty_favorites: "No favorite entries."
     },
     tr: {
       theme_system: "Sistem",
@@ -170,7 +175,12 @@
       export_title: "Parolalar\u0131 CSV olarak d\u0131\u015fa aktar",
       export_warning: "Uyar\u0131: D\u0131\u015fa aktar\u0131lan CSV dosyas\u0131 t\u00fcm parolalar\u0131n\u0131z\u0131 \u015fifresiz d\u00fcz metin olarak i\u00e7erir. Dosyaya eri\u015fen herkes bunlar\u0131 okuyabilir. Kulland\u0131ktan sonra dosyay\u0131 silin.",
       export_confirm: "Dosya se\u00e7 ve d\u0131\u015fa aktar",
-      cancel: "\u0130ptal"
+      cancel: "\u0130ptal",
+      filter_favorites: "Favoriler",
+      favorite_action: "Favorilere ekle",
+      unfavorite_action: "Favorilerden \u00e7\u0131kar",
+      favorite_label: "Favori",
+      empty_favorites: "Favori kay\u0131t yok."
     }
   };
 
@@ -212,6 +222,14 @@
       }
     }
     if (state.audit) renderAudit();
+    if (!$("app").hidden) {
+      renderList();
+      var favItem = currentItem();
+      if (favItem) {
+        $("btn-favorite").title = t(favItem.favorite ? "unfavorite_action" : "favorite_action");
+        $("btn-favorite").setAttribute("aria-label", t(favItem.favorite ? "unfavorite_action" : "favorite_action"));
+      }
+    }
   }
 
   var currentTheme = "system";
@@ -253,7 +271,7 @@
     } catch {}
     if (item.url === "https://github.com") change_page = {kind:"security",url:"https://github.com/settings/security"};
     if (item.url === "https://accounts.google.com") change_page = {kind:"password",url:"https://myaccount.google.com/signinoptions/password"};
-    return { change_page:change_page, pending: !!item.pending, history_dates: (item.history || []).map(v => v.date), id: item.id, short_id: item.short_id, title: item.title, username: item.username, url: item.url, note: item.note };
+    return { change_page:change_page, pending: !!item.pending, favorite: !!item.favorite, history_dates: (item.history || []).map(v => v.date), id: item.id, short_id: item.short_id, title: item.title, username: item.username, url: item.url, note: item.note };
   }
 
   async function mockInvoke(cmd, args) {
@@ -334,7 +352,8 @@
         username: String(args.username || "").trim(),
         url: String(args.url || "").trim(),
         note: String(args.note || ""),
-        password: String(args.password)
+        password: String(args.password),
+        favorite: false
       };
       mockItems.push(created);
       return mockView(created);
@@ -361,6 +380,12 @@
     if (cmd === "delete_item") {
       mockItems = mockItems.filter(function (item) { return item.id !== args.id; });
       return null;
+    }
+    if (cmd === "toggle_favorite") {
+      var favTarget = mockItems.find(function (item) { return item.id === args.id; });
+      if (!favTarget) throw new Error("no item matching '" + args.id + "'");
+      favTarget.favorite = !favTarget.favorite;
+      return mockView(favTarget);
     }
     if (cmd === "copy_password") {
       var pwItem = mockItems.find(function (item) { return item.id === args.id; });
@@ -848,6 +873,19 @@
       $("search").select();
       $("search").focus();
     }
+    if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "l") {
+      e.preventDefault();
+      $("lock-btn").click();
+      return;
+    }
+    if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "n") {
+      var active = document.activeElement;
+      var tag = active ? active.tagName.toLowerCase() : "";
+      if (tag === "input" || tag === "textarea" || (active && active.isContentEditable)) return;
+      e.preventDefault();
+      $("new-entry-btn").click();
+      return;
+    }
     if (e.key === "Escape" && document.activeElement === $("search")) {
       $("search").value = "";
       renderList();
@@ -937,9 +975,11 @@
     for (const group of state.audit?.reused || []) {
       for (const row of group.items) review.add(row.id);
     }
+    $("favorites-count").textContent = state.items.filter(item => item.favorite).length;
     $("review-count").textContent = review.size;
     $("pending-count").textContent = state.items.filter(item => item.pending).length;
     var filtered = state.items.filter(function (item) {
+      if (filter === "favorites" && !item.favorite) return false;
       if (filter === "pending" && !item.pending) return false;
       if (filter === "review" && !review.has(item.short_id)) return false;
       if (!query) return true;
@@ -958,6 +998,7 @@
       var empty = document.createElement("li");
       empty.className = "item-empty";
       empty.textContent = !state.items.length ? "This vault is empty." : query ? "No matching logins." :
+        filter === "favorites" ? t("empty_favorites") :
         filter === "pending" ? "No pending password changes." : "No weak or reused passwords.";
       list.appendChild(empty);
       return;
@@ -978,6 +1019,14 @@
         flag.textContent = "Pending";
         flag.className = "pending-flag";
         title.prepend(flag);
+      }
+      if (item.favorite) {
+        var star = document.createElement("span");
+        star.className = "fav-indicator";
+        star.textContent = "\u2605";
+        star.title = t("favorite_label");
+        star.setAttribute("aria-label", t("favorite_label"));
+        title.appendChild(star);
       }
 
       var sub = document.createElement("span");
@@ -1103,6 +1152,12 @@
       $("history-version").add(new Option(label, String(index)));
     });
     mark($("detail-initial"),item);
+    var favBtn = $("btn-favorite");
+    favBtn.textContent = item.favorite ? "\u2605" : "\u2606";
+    favBtn.setAttribute("aria-pressed", item.favorite ? "true" : "false");
+    favBtn.classList.toggle("active", !!item.favorite);
+    favBtn.title = t(item.favorite ? "unfavorite_action" : "favorite_action");
+    favBtn.setAttribute("aria-label", t(item.favorite ? "unfavorite_action" : "favorite_action"));
     $("detail-title").textContent = item.title;
     $("detail-url").title = item.url || "";
     $("detail-url").textContent = item.url || "";
@@ -1283,6 +1338,25 @@
       $("cp-error").hidden = false;
     } finally {
       btn.disabled = false;
+    }
+  });
+
+  // ---------- Favorite ----------
+
+  on("btn-favorite", "click", async function () {
+    var item = currentItem();
+    if (!item) return;
+    var favBtn = $("btn-favorite");
+    favBtn.disabled = true;
+    try {
+      var updated = await invoke("toggle_favorite", { id: item.id });
+      replaceItem(updated);
+      renderList();
+      renderDetail();
+    } catch (error) {
+      toast(messageOf(error));
+    } finally {
+      favBtn.disabled = false;
     }
   });
 

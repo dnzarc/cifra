@@ -201,6 +201,10 @@ h3,summary{font-size:17px;letter-spacing:-.3px;font-weight:650}
 .filters button:hover{background:var(--fog)}
 .filters button[aria-pressed=true]{background:var(--surface);color:var(--ink);box-shadow:0 1px 3px #27142f17}
 .filters span{margin-left:3px;color:var(--muted);font-variant-numeric:tabular-nums}
+.filters .filter-label{margin-left:0;color:inherit}
+.fav-indicator{margin-left:6px;color:#d99b00;font-size:12px}
+.fav-btn{font-size:16px;line-height:1;min-width:34px;padding:4px 8px}
+.fav-btn.active{color:#d99b00}
 .vault-name{direction:ltr}
 .idle-setting{display:flex;align-items:center;white-space:nowrap;gap:7px;font-size:12px;color:#e5daea}
 #idle-minutes,.topbar-select{font-size:12px;padding:5px 7px;background:#42294b;color:white;border:1px solid #745e79}
