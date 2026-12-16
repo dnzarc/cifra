@@ -162,7 +162,7 @@ h3,summary{font-size:17px;letter-spacing:-.3px;font-weight:650}
 #lock-btn:before{content:"";width:14px;height:14px;background:center / contain no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2327142f' stroke-width='2.2'%3E%3Crect x='4' y='10' width='16' height='12' rx='3'/%3E%3Cpath d='M7 10V7a5 5 0 0 1 10 0v3M12 14v4'/%3E%3C/svg%3E")}
 #btn-copy:before,#btn-copy-username:before{content:"";height:14px;width:14px;background:currentColor;mask:center / contain no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2'%3E%3Crect x='8' y='8' width='13' height='13' rx='3'/%3E%3Cpath d='M5 16a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2'/%3E%3C/svg%3E")}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
-.list-meta{gap:8px;justify-content:flex-start;padding:14px 8px 9px;align-items:center}
+.list-meta{flex-wrap:wrap;gap:6px;justify-content:flex-start;padding:14px 8px 9px;align-items:center}
 #sort-logins{margin-left:auto;font-size:12px;padding:4px 6px;font-weight:600;border-radius:6px}
 #sort-logins:hover,#sort-logins[aria-pressed=true]{background:#e4d5f9}
 .filters{display:flex;gap:2px;background:#eae5df;margin:0 5px 8px;padding:3px;border-radius:10px}
@@ -179,6 +179,15 @@ h3,summary{font-size:17px;letter-spacing:-.3px;font-weight:650}
 .input-row input{flex:1;min-width:0}
 .input-row .btn{flex:none;min-height:40px}
 
-#import-csv{margin-left:6px;font-size:12px;padding:4px 8px;font-weight:600;border-radius:6px;border:1px solid #dbd3d5;background:#fff}
+#import-csv,#new-entry-btn{font-size:12px;padding:4px 8px;font-weight:600;border-radius:6px;border:1px solid #dbd3d5;background:#fff}
 #import-csv:hover{background:var(--lilac);border-color:#cbb6ec}
 #import-csv:disabled{opacity:.55;cursor:wait}
+#new-entry-btn{background:var(--plum);color:#fff;border-color:var(--plum)}
+#new-entry-btn:hover{background:#573562}
+#change-master-btn{background:#42294b;color:#fffaf3;border:1px solid #745e79;white-space:nowrap}
+#change-master-btn:hover{background:#573562}
+.new-note-field{grid-column:1 / -1}
+.modal-backdrop{position:fixed;inset:0;background:#27142f66;display:grid;place-items:center;padding:20px;z-index:20}
+.modal-card{width:min(100%,420px);background:var(--paper);border:1px solid var(--rule);border-radius:16px;padding:24px;box-shadow:0 14px 40px #27142f33}
+.modal-card h2{font-size:22px;margin-bottom:4px}
+.modal-card .hint{margin-bottom:16px}

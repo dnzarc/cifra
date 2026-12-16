@@ -196,6 +196,72 @@ fn lock(state: State<AppState>) {
 }
 
 #[tauri::command]
+fn change_password(
+    state: State<AppState>,
+    current_password: String,
+    new_password: String,
+) -> Result<(), String> {
+    if new_password.chars().count() < 12 {
+        return Err("master password must be at least 12 characters".to_string());
+    }
+    let path = state.path.lock().map_err(|_| busy())?.clone();
+    let mut guard = state.unlocked.lock()?;
+    if guard.value.is_none() {
+        return Err("the vault is locked".to_string());
+    }
+    store::change_password(&path, &current_password, &new_password)
+        .map_err(|error| error.to_string())?;
+    match store::open(&path, &new_password) {
+        Ok(reopened) => {
+            guard.begin(reopened);
+            Ok(())
+        }
+        Err(error) => {
+            guard.clear();
+            Err(error.to_string())
+        }
+    }
+}
+
+#[tauri::command]
+fn add_item(
+    state: State<AppState>,
+    title: String,
+    username: String,
+    password: String,
+    url: String,
+    note: String,
+) -> Result<ItemView, String> {
+    let trimmed_title = title.trim().to_string();
+    if trimmed_title.is_empty() {
+        return Err("title cannot be empty".to_string());
+    }
+    if password.is_empty() {
+        return Err("password cannot be empty".to_string());
+    }
+    let path = state.path.lock().map_err(|_| busy())?.clone();
+    let mut guard = state.unlocked.lock()?;
+    let unlocked = guard
+        .value
+        .as_mut()
+        .ok_or_else(|| "the vault is locked".to_string())?;
+    let item = Item::new(
+        trimmed_title,
+        username.trim().to_string(),
+        password,
+        url.trim().to_string(),
+        note,
+    );
+    let view = ItemView::from_item(&item);
+    unlocked.vault.items.push(item);
+    if let Err(error) = unlocked.save(&path) {
+        unlocked.vault.items.pop();
+        return Err(error.to_string());
+    }
+    Ok(view)
+}
+
+#[tauri::command]
 fn list_items(state: State<AppState>) -> Result<Vec<ItemView>, String> {
     with_vault(&state, |unlocked| {
         Ok(unlocked
@@ -505,8 +571,10 @@ fn main() {
             unlock,
             create_vault,
             lock,
+            change_password,
             list_items,
             reveal,
+            add_item,
             update_item,
             navigation::open_change_page,
             password_change,

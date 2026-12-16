@@ -19,6 +19,7 @@
     revealed: false,
     revealedPassword: null,
     editing: false,
+    creating: false,
     generated: null,
     audit: null,
     breaches: null,
@@ -35,6 +36,7 @@
 
   // ---------- Demo mode (opened outside Tauri, e.g. in a browser for UI work) ----------
 
+  var mockMasterPassword = "demo";
   var mockItems = [
     { id: "11111111-1111-4111-8111-111111111111", short_id: "11111111", title: "GitHub", username: "deniz", url: "https://github.com", note: "Personal account", password: "hunter2" },
     { id: "22222222-2222-4222-8222-222222222222", short_id: "22222222", title: "Google", username: "deniz@gmail.com", url: "https://accounts.google.com", note: "", password: "Shared-strong-password-2026" },
@@ -63,8 +65,14 @@
       return { path: "C:\\Vaults\\Personal.vault", exists: true, unlocked: false };
     }
     if (cmd === "unlock") {
-      if (args.password !== "demo") throw new Error("wrong master password or corrupted vault");
+      if (args.password !== mockMasterPassword) throw new Error("wrong master password or corrupted vault");
       return { path: "C:\\Vaults\\Personal.vault", exists: true, unlocked: true };
+    }
+    if (cmd === "change_password") {
+      if (args.currentPassword !== mockMasterPassword) throw new Error("wrong master password or corrupted vault");
+      if (!args.newPassword || args.newPassword.length < 12) throw new Error("master password must be at least 12 characters");
+      mockMasterPassword = args.newPassword;
+      return null;
     }
     if (cmd === "create_vault") return { path: args.path || "", exists: true, unlocked: true };
     if (cmd === "plugin:dialog|save") return "C:\\Users\\you\\Documents\\Cifra\\demo.vault";
@@ -92,6 +100,25 @@
         return mockInvoke("update_item", {id:args.id,password:next});
       }
       return mockView(entry);
+    }
+    if (cmd === "add_item") {
+      var trimmedTitle = String(args.title || "").trim();
+      if (!trimmedTitle) throw new Error("title cannot be empty");
+      if (!args.password) throw new Error("password cannot be empty");
+      var newId = (typeof crypto !== "undefined" && crypto.randomUUID)
+        ? crypto.randomUUID()
+        : (Date.now().toString(16) + "-0000-4000-8000-" + Math.random().toString(16).slice(2, 14).padEnd(12, "0")).slice(0, 36);
+      var created = {
+        id: newId,
+        short_id: newId.slice(0, 8),
+        title: trimmedTitle,
+        username: String(args.username || "").trim(),
+        url: String(args.url || "").trim(),
+        note: String(args.note || ""),
+        password: String(args.password)
+      };
+      mockItems.push(created);
+      return mockView(created);
     }
     if (cmd === "update_item" || cmd === "restore_password") {
       var target = mockItems.find(function (item) { return item.id === args.id; });
@@ -348,7 +375,7 @@
         title: "Import passwords CSV",
         multiple: false,
         directory: false,
-        filters: [{ name: "CSV export", extensions: ["csv", "cvs"] }]
+        filters: [{ name: "CSV export", extensions: ["csv"] }]
       }});
       if (typeof chosen !== "string" || !chosen) return;
       var result = await invoke("import_csv", { csvPath: chosen });
@@ -374,7 +401,9 @@
   function switchTab(name) {
     $("toast").hidden = true;
     document.querySelectorAll(".tab").forEach(function (tab) {
-      tab.classList.toggle("active", tab.getAttribute("data-tab") === name);
+      var selected = tab.getAttribute("data-tab") === name;
+      tab.classList.toggle("active", selected);
+      tab.setAttribute("aria-selected", String(selected));
     });
     $("tab-vault").hidden = name !== "vault";
     $("tab-audit").hidden = name !== "audit";
@@ -390,6 +419,12 @@
     const locking = invoke("lock");
     $("unlock-btn").disabled = true;
     $("edit-form").reset();
+    $("new-form").reset();
+    $("cp-form").reset();
+    $("new-error").hidden = true;
+    $("cp-error").hidden = true;
+    $("new-entry-panel").hidden = true;
+    $("master-pw-modal").hidden = true;
     $("search").value = "";
     for (const id of ["detail-title","detail-url","detail-username","detail-note","audit-weak-list","audit-reused-list","change-target","history-version"]) {
       $(id).replaceChildren();
@@ -403,6 +438,7 @@
     state.revealed = false;
     state.revealedPassword = null;
     state.editing = false;
+    state.creating = false;
     state.generated = null;
     state.deleteArmed = false;
     $("generated-value").textContent = "";
@@ -439,6 +475,12 @@
     if (e.key === "Escape" && document.activeElement === $("search")) {
       $("search").value = "";
       renderList();
+    }
+    if (e.key === "Escape" && !$("master-pw-modal").hidden) {
+      $("master-pw-modal").hidden = true;
+      $("cp-form").reset();
+      $("cp-error").hidden = true;
+      return;
     }
     if (e.key === "Escape" && state.revealed) {
       state.revealed = false;
@@ -563,6 +605,7 @@
     state.revealed = false;
     state.revealedPassword = null;
     state.editing = false;
+    state.creating = false;
     state.generated = null;
     state.deleteArmed = false;
     $("generated-row").hidden = true;
@@ -613,6 +656,12 @@
     resetRestore();
     $("history").open = false;
     $("history-version").replaceChildren();
+    $("new-entry-panel").hidden = !state.creating;
+    if (state.creating) {
+      $("detail-empty").hidden = true;
+      $("detail-body").hidden = true;
+      return;
+    }
     var item = currentItem();
     $("detail-empty").hidden = !!item;
     $("detail-body").hidden = !item;
@@ -707,6 +756,126 @@
       toast("Username copied");
     } catch (error) {
       toast("Clipboard error: " + messageOf(error));
+    }
+  });
+
+  // ---------- New entry & Master password ----------
+
+  on("new-entry-btn", "click", function () {
+    switchTab("vault");
+    state.creating = true;
+    state.editing = false;
+    state.revealed = false;
+    state.revealedPassword = null;
+    $("new-form").reset();
+    $("new-error").hidden = true;
+    renderDetail();
+    $("new-title").focus();
+  });
+
+  on("new-cancel", "click", function () {
+    state.creating = false;
+    $("new-form").reset();
+    $("new-error").hidden = true;
+    renderDetail();
+  });
+
+  on("new-form", "submit", async function (event) {
+    event.preventDefault();
+    $("new-error").hidden = true;
+    var title = $("new-title").value.trim();
+    var username = $("new-username").value.trim();
+    var password = $("new-password").value;
+    var url = $("new-url").value.trim();
+    var note = $("new-note").value;
+    if (!title) {
+      $("new-error").textContent = "Enter a title.";
+      $("new-error").hidden = false;
+      $("new-title").focus();
+      return;
+    }
+    if (!password) {
+      $("new-error").textContent = "Enter a password.";
+      $("new-error").hidden = false;
+      $("new-password").focus();
+      return;
+    }
+    var btn = $("new-submit");
+    btn.disabled = true;
+    try {
+      var created = await invoke("add_item", {
+        title: title,
+        username: username,
+        password: password,
+        url: url,
+        note: note
+      });
+      state.creating = false;
+      $("new-form").reset();
+      state.items.push(created);
+      selectItem(created.id);
+      await refreshAudit();
+      toast("Entry added");
+    } catch (error) {
+      $("new-error").textContent = messageOf(error);
+      $("new-error").hidden = false;
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  on("change-master-btn", "click", function () {
+    $("cp-form").reset();
+    $("cp-error").hidden = true;
+    $("master-pw-modal").hidden = false;
+    $("cp-current").focus();
+  });
+
+  on("cp-cancel", "click", function () {
+    $("master-pw-modal").hidden = true;
+    $("cp-form").reset();
+    $("cp-error").hidden = true;
+  });
+
+  on("cp-form", "submit", async function (event) {
+    event.preventDefault();
+    $("cp-error").hidden = true;
+    var currentPassword = $("cp-current").value;
+    var newPassword = $("cp-new").value;
+    var confirmPassword = $("cp-confirm").value;
+    if (!currentPassword) {
+      $("cp-error").textContent = "Enter your current master password.";
+      $("cp-error").hidden = false;
+      $("cp-current").focus();
+      return;
+    }
+    if (newPassword.length < 12) {
+      $("cp-error").textContent = "New master password must be at least 12 characters.";
+      $("cp-error").hidden = false;
+      $("cp-new").focus();
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      $("cp-error").textContent = "New passwords do not match.";
+      $("cp-error").hidden = false;
+      $("cp-confirm").focus();
+      return;
+    }
+    var btn = $("cp-submit");
+    btn.disabled = true;
+    try {
+      await invoke("change_password", {
+        currentPassword: currentPassword,
+        newPassword: newPassword
+      });
+      $("master-pw-modal").hidden = true;
+      $("cp-form").reset();
+      toast("Master password updated");
+    } catch (error) {
+      $("cp-error").textContent = messageOf(error);
+      $("cp-error").hidden = false;
+    } finally {
+      btn.disabled = false;
     }
   });
 
@@ -962,6 +1131,12 @@
         li.appendChild(title);
         li.appendChild(chip);
         li.addEventListener("click", function () { selectByShortId(group.items[0].id); });
+        li.addEventListener("keydown", function (event) {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            selectByShortId(group.items[0].id);
+          }
+        });
         reusedList.appendChild(li);
       });
     }
