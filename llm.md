@@ -52,20 +52,23 @@ Cifra/
     src/lib.rs                module list + re-exports
     src/config.rs             vault path resolution (explicit > CIFRA_VAULT > config.json > Documents), 1 test
     src/crypto.rs             KdfParams, CipherParams, derive_key, encrypt, decrypt
+    src/hello.rs              Windows Hello (UserConsentVerifier) + DPAPI device-bound key wrapping (hello.bin)
     src/store.rs              vault file envelope, init/open/save/change_password, shred_file
-    src/model.rs              Item, Vault, find/find_mut/remove, set_password, Drop zeroize
-    src/analyze.rs            weakness(), audit() -> weak + reused
+    src/model.rs              Item (Login/Note/Card, CardDetails, totp_secret, favorite), Vault, Drop zeroize
+    src/totp.rs               offline RFC 6238 TOTP (6-digit, 30s, HMAC-SHA1) + RFC 4648 Base32
+    src/analyze.rs            weakness(), audit() -> weak + reused (Login items)
     src/breach.rs             HIBP k-anonymity check (SHA-1 first 5 hex chars only)
     src/generate.rs           password(length, symbols); ambiguous glyphs excluded
     src/import.rs             Chrome-family + Firefox CSV parser
     src/error.rs              Error enum, Result alias
-    tests/core.rs             17 integration tests
+    tests/core.rs             integration tests
   crates/cli/                 cifra-cli -> binary "cifra"
-    src/main.rs               clap command surface
+    src/main.rs               clap command surface (incl. export, audit --top, totp, add/list --kind)
   crates/app/                 cifra-app -> Tauri v2 window
-    src/main.rs               AppState + 18 tauri commands
+    src/main.rs               AppState + tauri commands (incl. Hello, TOTP, Notes/Cards, favorites, backup)
     src/idle.rs               IdleVault inactivity lock (1/5/15 min), 1 test
     src/navigation.rs         open_change_page command + sanitized HTTPS route resolver, 2 tests
+    src/tray.rs               Windows system tray icon/menu (Shell_NotifyIconW) + Ctrl+Alt+C global hotkey (RegisterHotKey)
     tauri.conf.json           productName Cifra, identifier dev.cifra.app
     build.rs                  tauri_build::build()
     installer-hooks.nsh       NSIS post-install --register / pre-uninstall --unregister
@@ -73,11 +76,12 @@ Cifra/
     icons/icon.ico, icon.png  multi-size ICO (16..256) + 1024 source
     ui/index.html|styles.css|app.js   vanilla UI, no build step, mock mode
   crates/host/                cifra-host -> Chrome/Brave native messaging host
-    src/main.rs               stdio native messaging loop + --register/--unregister (4 tests)
+    src/main.rs               stdio native messaging loop (autofill, hello unlock, save/update) + --register/--unregister
     examples/fixture.rs       disposable vault generator for browser tests
   extension/                  MV3 browser extension (experimental Brave/Chrome autofill)
     manifest.json             MV3 manifest (activeTab, scripting, nativeMessaging, fixed ID)
-    popup.html|popup.css|popup.js   unlock, account picker, login/change-form fill, Submit now
+    popup.html|popup.css|popup.js   unlock (password/Hello), account picker, login/change-form fill, Submit now, save/update prompt
+    inline.js                 on-demand shadow-DOM inline field icon & account picker
     session.js                MV3 service worker for optional 5-minute native session
     navigation.js             change-password page discovery + routes.json lookup
     routes.json               exact-host password settings directory (15 services)
@@ -85,6 +89,10 @@ Cifra/
   scripts/
     build-icons.cjs           generates app/extension icons from mark.svg
     update-desktop.ps1        updates desktop shortcut to target/debug/cifra-app.exe
+    verify-installer.ps1      verifies NSIS hooks, release binaries, extension layout, and HKCU host registration (-DryRun)
+  .github/workflows/
+    ci.yml                    Windows CI: cargo test --workspace, Node unit tests, Playwright browser tests
+    release.yml               Tag-triggered (v*) Windows build, optional signtool.exe signing, NSIS installer, SHA256SUMS.txt
   tests/
     autofill.cjs              DOM/form fill, changeForm, submitChangeForm unit tests (10 tests)
     session.cjs               service worker 5-minute session unit test (1 test)
@@ -425,7 +433,7 @@ Backlog ideas (not committed)
   via scripts/update-desktop.ps1. It does not modify the vault or bin installation.
   Rebuild after cargo clean before using the shortcut.
 
-## 13. Product TODO — 2026-12-15
+## 13. Product TODO — 2026-12-16
 
 Use local storage, no account requirement, no telemetry or paid service dependency.
 Keep network use within section 9. Check tasks only after implementation and tests.
@@ -433,19 +441,19 @@ Keep network use within section 9. Check tasks only after implementation and tes
 ### P0 — Vault protection
 - [x] Lock the desktop after inactivity, clear visible secrets, and enforce expiry in Rust.
 - [x] Automatic encrypted backup on save, with a tested recovery procedure.
-- [ ] Offer Windows Hello unlock with device-bound key protection and master password fallback.
+- [x] Offer Windows Hello unlock with device-bound key protection and master password fallback. *(DPAPI wrapping & core/app/mock flow tested; live biometric consent prompt requires interactive Windows Hello hardware.)*
 - [x] Add a restore screen with backup validation and explicit confirmation.
 - [x] Let users choose a desktop idle timeout.
 - [x] Lock immediately when Windows locks the session.
 
 ### P1 — Brave sign-in experience
-- [ ] Show a compact Cifra icon in supported sign-in fields with site permission.
-- [ ] Open the matching account picker from the field icon.
-- [ ] Authenticate with Windows Hello before filling when enabled.
+- [x] Show a compact Cifra icon in supported sign-in fields with site permission. *(On-demand via toolbar "Inline picker" using `activeTab`/`scripting`.)*
+- [x] Open the matching account picker from the field icon.
+- [x] Authenticate with Windows Hello before filling when enabled. *(Host deserialization/error handling & popup UI tested; live biometric consent prompt requires interactive Windows Hello hardware.)*
 - [x] Fill the selected login from the toolbar on supported HTTPS forms.
-- [ ] Offer to save a new login after sign-in or registration with explicit approval.
-- [ ] Offer to update an existing login without silently overwriting it.
-- [ ] Test the complete field-to-fill flow in Brave using synthetic accounts.
+- [x] Offer to save a new login after sign-in or registration with explicit approval.
+- [x] Offer to update an existing login without silently overwriting it.
+- [ ] Test the complete field-to-fill flow in Brave using synthetic accounts. *(Unit/Playwright bridge tests cover components; live interactive Brave verification of the full field-to-fill + save/update + Hello flow remains.)*
 
 ### P1 — Security center on the home screen
 - [x] Display total accounts and number of distinct passwords.
@@ -456,25 +464,25 @@ Keep network use within section 9. Check tasks only after implementation and tes
 
 ### P1 — Everyday desktop use
 - [x] Add local site icons with initials as fallback and no remote favicon requests.
-- [ ] Add persistent favorites and a favorites filter in desktop (core and CLI `--favorites`/`--favorite` done).
+- [x] Add persistent favorites and a favorites filter in desktop (core, CLI `--favorites`/`--favorite`, and desktop star/filter UI done).
 - [x] Add Turkish and English across desktop and user-facing messages (extension i18n pending).
 - [x] Add light, dark and system themes with saved preference.
-- [ ] Add a tray menu with open, lock and quit.
-- [ ] Add a configurable global shortcut to show Cifra without bypassing unlock.
+- [x] Add a tray menu with open, lock and quit.
+- [x] Add a configurable global shortcut to show Cifra without bypassing unlock. *(`Ctrl+Alt+C` global hotkey via Win32 `RegisterHotKey` in `crates/app/src/tray.rs`.)*
 
 ### CLI
-- [x] Add CLI CSV export (`cifra export <out>`) and `cifra audit --top N`.
+- [x] Add CLI CSV export (`cifra export <out>`), `cifra audit --top N`, `cifra totp`, and `add`/`list --kind login|note|card`.
 
 ### P2 — More vault types
-- [ ] Add an offline TOTP authenticator with protected seeds and time remaining.
-- [ ] Add standalone encrypted secure notes.
-- [ ] Add encrypted payment card records with masked display and explicit reveal.
+- [x] Add an offline TOTP authenticator with protected seeds and time remaining.
+- [x] Add standalone encrypted secure notes.
+- [x] Add encrypted payment card records with masked display and explicit reveal.
 
 ### Distribution
-- [ ] Build a one-click Windows installer with desktop shortcut and native host registration.
-- [ ] Test updates, rollback and uninstall without deleting user vaults.
+- [x] Build a one-click Windows installer with desktop shortcut and native host registration.
+- [ ] Test updates, rollback and uninstall without deleting user vaults. *(Static/hook/layout verification implemented in `scripts/verify-installer.ps1 -DryRun`; live NSIS install/upgrade/rollback/uninstall cycle requires running the built installer on Windows.)*
 - [x] Add Windows CI (`.github/workflows/ci.yml`).
-- [ ] Release checks and code signing when credentials are available.
+- [x] Release checks and code signing when credentials are available. *(`.github/workflows/release.yml` signs binaries and the NSIS installer with `signtool.exe` when `WINDOWS_SIGNING_CERT_B64` and `WINDOWS_SIGNING_CERT_PASSWORD` secrets are configured; otherwise builds unsigned with a notice.)*
 
 ### Implementation notes for section 13
 

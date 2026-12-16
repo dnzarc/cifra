@@ -6,13 +6,15 @@ Cifra keeps your passwords in a single encrypted file on your own disk. Nothing
 leaves the machine except an optional, anonymous breach check — and even then,
 only the first five characters of a SHA-1 hash.
 
-> **Status:** early alpha (`v0.2.2`). Phase 1 (vault + audit
-> + CLI), Phase 2 (desktop UI) and Phase 3 (experimental Brave/Chrome autofill)
-> are built. Phase 4 is in progress: local password history/restore, assisted
-> password change forms and encrypted local backups are implemented. The
-> extension popup can explicitly submit a filled change form (Submit now) with
-> captcha and one-time-code guards; final confirmation stays manual in desktop.
-> Binaries are unsigned — test with a disposable vault and back up your vault first.
+> **Status:** early alpha (`v0.2.2`). Phase 1 (vault + audit + CLI),
+> Phase 2 (desktop UI), and Phase 3 (experimental Brave/Chrome autofill) are
+> built, along with Windows Hello DPAPI unlock, offline TOTP, secure notes,
+> payment cards, favorites, system tray + `Ctrl+Alt+C` shortcut, inline field
+> picker, save/update login prompts, password history/restore, assisted change
+> forms, and encrypted local backups.
+> Pre-built release binaries are unsigned unless `WINDOWS_SIGNING_CERT_B64` /
+> `WINDOWS_SIGNING_CERT_PASSWORD` secrets are configured — test with a
+> disposable vault and back up your vault first.
 
 ## Why
 
@@ -23,6 +25,8 @@ servers.**
 
 ## What it does
 
+- **Store logins, secure notes, payment cards & TOTP** — manage passwords, standalone encrypted notes, masked payment cards (with explicit reveal), and offline RFC 6238 6-digit TOTP codes
+- **Unlock with Windows Hello or master password** — optional device-bound DPAPI key wrapping (`hello.bin`) with master password fallback
 - **Import & Export** Chrome / Edge / Brave / Opera / Firefox CSV exports, and export to plaintext CSV
 - **Detect** weak passwords, reused passwords, and breached passwords in the Security Center
 - **Encrypt** the whole vault with Argon2id + AES-256-GCM, with automatic `.bak` backup and in-app restore
@@ -115,9 +119,14 @@ cifra --vault my.vault export backup.csv
 # Work with entries
 cifra --vault my.vault list --search github
 cifra --vault my.vault list --favorites
+cifra --vault my.vault list --kind card
 cifra --vault my.vault get 57e10099              # clipboard, clears after 20s
 cifra --vault my.vault get 57e10099 --show       # print instead
+cifra --vault my.vault totp 57e10099             # 6-digit offline TOTP code + remaining seconds
 cifra --vault my.vault add --title GitHub --username deniz --url https://github.com
+cifra --vault my.vault add --kind note --title "Recovery codes" --note "code-1"
+cifra --vault my.vault add --kind card --title "Personal Visa" --cardholder "Deniz" --card-exp 09/28
+cifra --vault my.vault update 57e10099 --totp JBSWY3DPEHPK3PXP
 cifra --vault my.vault update 57e10099 --favorite
 cifra --vault my.vault update 57e10099 --unfavorite
 cifra --vault my.vault delete 57e10099
@@ -136,7 +145,9 @@ cifra update 57e10099 --title "GitHub Work" --username deniz@work
 The Tauri window wraps the same core. It reads the vault path from the
 resolver above and offers:
 
-- **Vault management**: **+ New** entry creation, detail view with password rotation and local history, **Import CSV** (Brave, Chrome or Firefox export, duplicates skipped by username+URL; the source CSV is left on disk), and **Export CSV** (plaintext CSV export).
+- **Vault management**: **+ New** entry creation (`Login`, `Note`, or `Card`), detail view with password rotation, local history, live 6-digit TOTP codes + countdown, masked card number/CVV reveal, **Import CSV** (Brave, Chrome or Firefox export, duplicates skipped by username+URL; the source CSV is left on disk), and **Export CSV** (plaintext CSV export).
+- **Favorites & Shortcuts**: star entries and filter by **Favorites**, `Notes`, or `Cards` in the sidebar; keyboard shortcuts `Ctrl+K` (search), `Ctrl+N` (new entry), `Ctrl+L` (lock), and global `Ctrl+Alt+C` (show/focus Cifra).
+- **Windows Hello & System Tray**: optional Windows Hello unlock on the lock screen (with master password fallback) and a Windows system tray menu (**Show/Hide**, **Lock vault**, **Quit**).
 - **Local site icons**: deterministic domain/title initials fallback with zero remote favicon requests.
 - **Security Center** (`Security` tab): distinct vs. total password counts, prioritized at-risk account queue linked directly to the password change flow, online breach check status with timestamp and progress, and recent password changes.
 - **Backup & Master Password**: in-app `.bak` inspection and confirmed restore (**Backup** in the toolbar or **Restore from backup** on the lock screen), plus **Password** to change the master password.
@@ -193,7 +204,12 @@ cargo fmt --all
 Windows CI (`.github/workflows/ci.yml`) runs `cargo test --workspace`, Node unit
 tests (`tests/autofill.cjs`, `tests/session.cjs`), and Playwright browser tests
 (`tests/layout.cjs`, `tests/history.cjs`, `tests/navigation.cjs`) on every push
-and pull request.
+and pull request. Tag pushes (`v*`) trigger `.github/workflows/release.yml`,
+which builds release binaries and the NSIS installer, signs them with
+`signtool.exe` when `WINDOWS_SIGNING_CERT_B64` / `WINDOWS_SIGNING_CERT_PASSWORD`
+secrets are configured, and generates `SHA256SUMS.txt`. You can also validate
+the installer hooks, release binaries, extension layout, and HKCU native host
+registration locally with `powershell -File scripts/verify-installer.ps1 -DryRun`.
 
 The core crate is intentionally UI-agnostic so the CLI, a desktop app and a
 browser bridge can all share the same tested vault format.
@@ -221,13 +237,18 @@ config, then the default Documents path, and requires an absolute path.
 Fully exit Chrome/Brave after changing the vault path or environment.
 
 Open a trusted HTTPS login page, click Cifra, verify the origin, unlock in
-the extension popup and choose one account within 60 seconds. The popup
-handles the master password and sends it to the local host. No desktop unlock
-is shared. Only the top document, exact origin and simple same-origin POST
-forms are supported. Login forms are only filled. For a pending password
-change the popup offers Submit now after filling; nothing is sent until you
-click it, and it refuses when a visible captcha or one-time-code field is
-detected. Page scripts can read filled values. Use synthetic accounts for testing.
+the extension popup (using your master password or **Unlock with Windows Hello**
+when enabled) and choose one account within 60 seconds, or click **Inline picker**
+to mount an on-demand shadow-DOM icon and account picker directly inside the
+password field. After submitting a new or changed login on a supported form, the
+popup offers to **Save** a new entry or **Update** an existing entry without
+silently overwriting it. The popup handles the master password / Hello unlock and
+sends it to the local host. No desktop unlock is shared. Only the top document,
+exact origin and simple same-origin POST forms are supported. Login forms are
+only filled. For a pending password change the popup offers Submit now after
+filling; nothing is sent until you click it, and it refuses when a visible
+captcha or one-time-code field is detected. Page scripts can read filled values.
+Use synthetic accounts for testing.
 
 ### Isolated browser regression (Windows, Node 24)
 
