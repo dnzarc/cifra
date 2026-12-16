@@ -9,6 +9,7 @@ pub mod config;
 pub mod crypto;
 pub mod error;
 pub mod generate;
+pub mod hello;
 pub mod import;
 pub mod model;
 pub mod store;

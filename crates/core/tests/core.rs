@@ -1,6 +1,6 @@
 use cifra_core::analyze;
 use cifra_core::import;
-use cifra_core::model::{Item, Vault};
+use cifra_core::model::{CardDetails, Item, ItemKind, Vault};
 use cifra_core::{store, Error};
 
 fn temp_vault() -> (tempfile::TempDir, std::path::PathBuf) {
@@ -521,4 +521,89 @@ fn totp_secret_roundtrip_and_legacy_vault() {
     .unwrap();
     assert_eq!(code, "287082");
     assert_eq!(remaining, 1);
+}
+
+#[test]
+fn note_and_card_roundtrip_and_legacy_deserialization() {
+    let (_dir, path) = temp_vault();
+    store::init(&path, "correct horse battery").unwrap();
+
+    let mut unlocked = store::open(&path, "correct horse battery").unwrap();
+    let note = Item::new_note("Recovery Codes", "1234-5678\nabcd-efgh");
+    let card = Item::new_card(
+        "Corporate Visa",
+        CardDetails {
+            cardholder: "Deniz".into(),
+            number: "4111111111111111".into(),
+            exp_month: "09".into(),
+            exp_year: "28".into(),
+            cvv: "123".into(),
+        },
+        "Travel card",
+    );
+    unlocked.vault.items.push(note);
+    unlocked.vault.items.push(card);
+    unlocked.save(&path).unwrap();
+    drop(unlocked);
+
+    let reopened = store::open(&path, "correct horse battery").unwrap();
+    assert_eq!(reopened.vault.items.len(), 2);
+
+    assert_eq!(reopened.vault.items[0].kind, ItemKind::Note);
+    assert_eq!(reopened.vault.items[0].title, "Recovery Codes");
+    assert_eq!(reopened.vault.items[0].note, "1234-5678\nabcd-efgh");
+    assert!(reopened.vault.items[0].card.is_none());
+
+    assert_eq!(reopened.vault.items[1].kind, ItemKind::Card);
+    let reopened_card = reopened.vault.items[1].card.as_ref().unwrap();
+    assert_eq!(reopened_card.cardholder, "Deniz");
+    assert_eq!(reopened_card.number, "4111111111111111");
+    assert_eq!(reopened_card.exp_month, "09");
+    assert_eq!(reopened_card.exp_year, "28");
+    assert_eq!(reopened_card.cvv, "123");
+
+    // Legacy JSON without `kind` or `card` must deserialize as `ItemKind::Login` with `card: None`.
+    let legacy_json = r#"{
+        "id": "12345678-1234-1234-1234-1234567890ab",
+        "title": "Legacy Site",
+        "username": "legacy_user",
+        "password": "legacy_password",
+        "url": "https://legacy.example",
+        "note": "",
+        "created_at": 1700000000
+    }"#;
+    let legacy_item: Item = serde_json::from_str(legacy_json).unwrap();
+    assert_eq!(legacy_item.kind, ItemKind::Login);
+    assert!(legacy_item.card.is_none());
+}
+
+#[test]
+fn audit_skips_notes_and_cards() {
+    let mut vault = Vault::default();
+    vault
+        .items
+        .push(Item::new("Strong Login", "alice", "X9!kL2#mP7@qR4$z", "", ""));
+    vault.items.push(Item::new_note("Empty Password Note", ""));
+    let mut note_with_pw_field = Item::new_note("Note", "secret");
+    note_with_pw_field.password = "123456".into();
+    vault.items.push(note_with_pw_field);
+
+    let mut card = Item::new_card(
+        "Card",
+        CardDetails {
+            cardholder: "Alice".into(),
+            number: "4111".into(),
+            exp_month: "01".into(),
+            exp_year: "30".into(),
+            cvv: "999".into(),
+        },
+        "",
+    );
+    card.password = "123456".into();
+    vault.items.push(card);
+
+    let report = analyze::audit(&vault);
+    assert_eq!(report.total, 4);
+    assert!(report.weak.is_empty());
+    assert!(report.reused.is_empty());
 }

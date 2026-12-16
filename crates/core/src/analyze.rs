@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use crate::model::{Item, Vault};
+use crate::model::{Item, ItemKind, Vault};
 
 /// A short list beats a huge one: these are the passwords that actually show
 /// up in every dump. A local list keeps the check offline and instant.
@@ -120,6 +120,7 @@ pub fn audit(vault: &Vault) -> Audit {
     let weak: Vec<Weak> = vault
         .items
         .iter()
+        .filter(|item| item.kind == ItemKind::Login)
         .filter_map(|item| {
             weakness(&item.password).map(|reason| Weak {
                 id: item.short_id().to_string(),
@@ -141,7 +142,7 @@ pub fn audit(vault: &Vault) -> Audit {
 fn reused_groups(vault: &Vault) -> Vec<Reused> {
     let mut by_password: HashMap<&str, Vec<&Item>> = HashMap::new();
     for item in &vault.items {
-        if !item.password.is_empty() {
+        if item.kind == ItemKind::Login && !item.password.is_empty() {
             by_password
                 .entry(item.password.as_str())
                 .or_default()

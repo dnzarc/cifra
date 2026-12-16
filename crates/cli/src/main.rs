@@ -8,7 +8,7 @@ use cifra_core::analyze::{self, Audit};
 use cifra_core::breach;
 use cifra_core::generate;
 use cifra_core::import;
-use cifra_core::model::Item;
+use cifra_core::model::{CardDetails, Item, ItemKind};
 use cifra_core::totp;
 use cifra_core::{store, Error, Result, Zeroizing};
 use clap::{Parser, Subcommand};
@@ -26,6 +26,23 @@ struct Cli {
 
     #[command(subcommand)]
     command: Command,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+enum ItemKindArg {
+    Login,
+    Note,
+    Card,
+}
+
+impl From<ItemKindArg> for ItemKind {
+    fn from(kind: ItemKindArg) -> Self {
+        match kind {
+            ItemKindArg::Login => ItemKind::Login,
+            ItemKindArg::Note => ItemKind::Note,
+            ItemKindArg::Card => ItemKind::Card,
+        }
+    }
 }
 
 #[derive(Subcommand)]
@@ -69,6 +86,10 @@ enum Command {
         /// Show only favorite entries
         #[arg(long)]
         favorites: bool,
+
+        /// Filter by entry kind
+        #[arg(long, value_enum)]
+        kind: Option<ItemKindArg>,
     },
 
     /// Copy a password to the clipboard
@@ -96,6 +117,10 @@ enum Command {
         #[arg(long)]
         title: String,
 
+        /// Entry kind
+        #[arg(long, value_enum, default_value_t = ItemKindArg::Login)]
+        kind: ItemKindArg,
+
         #[arg(long, default_value = "")]
         username: String,
 
@@ -104,6 +129,22 @@ enum Command {
 
         #[arg(long, default_value = "")]
         note: String,
+
+        /// Cardholder name (for --kind card)
+        #[arg(long, default_value = "")]
+        cardholder: String,
+
+        /// Card number (for --kind card)
+        #[arg(long)]
+        card_number: Option<String>,
+
+        /// Card expiration date as MM/YY or MM/YYYY (for --kind card)
+        #[arg(long, value_name = "MM/YY")]
+        card_exp: Option<String>,
+
+        /// Card CVV (for --kind card)
+        #[arg(long)]
+        card_cvv: Option<String>,
     },
 
     /// Update an entry
@@ -176,6 +217,18 @@ enum Command {
     },
 }
 
+struct AddFields {
+    title: String,
+    kind: ItemKind,
+    username: String,
+    url: String,
+    note: String,
+    cardholder: String,
+    card_number: Option<String>,
+    card_exp: Option<String>,
+    card_cvv: Option<String>,
+}
+
 struct UpdateFields {
     title: Option<String>,
     username: Option<String>,
@@ -205,7 +258,11 @@ fn run(cli: Cli) -> Result<()> {
         Command::Import { csv, shred_source } => cmd_import(&vault, &csv, shred_source),
         Command::Audit { online, top } => cmd_audit(&vault, online, top),
         Command::Export { out } => cmd_export(&vault, &out),
-        Command::List { search, favorites } => cmd_list(&vault, search, favorites),
+        Command::List {
+            search,
+            favorites,
+            kind,
+        } => cmd_list(&vault, search, favorites, kind.map(ItemKind::from)),
         Command::Get {
             id,
             show,
@@ -214,10 +271,28 @@ fn run(cli: Cli) -> Result<()> {
         Command::Totp { id } => cmd_totp(&vault, &id),
         Command::Add {
             title,
+            kind,
             username,
             url,
             note,
-        } => cmd_add(&vault, title, username, url, note),
+            cardholder,
+            card_number,
+            card_exp,
+            card_cvv,
+        } => cmd_add(
+            &vault,
+            AddFields {
+                title,
+                kind: kind.into(),
+                username,
+                url,
+                note,
+                cardholder,
+                card_number,
+                card_exp,
+                card_cvv,
+            },
+        ),
         Command::Update {
             id,
             title,
@@ -363,7 +438,12 @@ fn cmd_audit(path: &Path, online: bool, top: Option<usize>) -> Result<()> {
     Ok(())
 }
 
-fn cmd_list(path: &Path, search: Option<String>, favorites: bool) -> Result<()> {
+fn cmd_list(
+    path: &Path,
+    search: Option<String>,
+    favorites: bool,
+    kind: Option<ItemKind>,
+) -> Result<()> {
     let password = master_password("Master password: ")?;
     let unlocked = store::open(path, &password)?;
     let needle = search.map(|value| value.to_lowercase());
@@ -374,6 +454,11 @@ fn cmd_list(path: &Path, search: Option<String>, favorites: bool) -> Result<()> 
     for item in &unlocked.vault.items {
         if favorites && !item.favorite {
             continue;
+        }
+        if let Some(kind) = kind {
+            if item.kind != kind {
+                continue;
+            }
         }
         if let Some(needle) = &needle {
             let haystack = format!("{} {} {}", item.title, item.username, item.url).to_lowercase();
@@ -448,22 +533,81 @@ fn cmd_totp(path: &Path, id: &str) -> Result<()> {
     Ok(())
 }
 
-fn cmd_add(path: &Path, title: String, username: String, url: String, note: String) -> Result<()> {
+fn cmd_add(path: &Path, fields: AddFields) -> Result<()> {
     let password = master_password("Master password: ")?;
     let mut unlocked = store::open(path, &password)?;
 
-    let secret = rpassword::prompt_password("Entry password: ")?;
-    if secret.is_empty() {
-        return Err(Error::Invalid("entry password cannot be empty".into()));
-    }
+    let item = match fields.kind {
+        ItemKind::Login => {
+            let secret = rpassword::prompt_password("Entry password: ")?;
+            if secret.is_empty() {
+                return Err(Error::Invalid("entry password cannot be empty".into()));
+            }
+            Item::new(
+                fields.title,
+                fields.username,
+                secret,
+                fields.url,
+                fields.note,
+            )
+        }
+        ItemKind::Note => Item::new_note(fields.title, fields.note),
+        ItemKind::Card => {
+            let (exp_month, exp_year) = match fields.card_exp.as_deref() {
+                Some(exp) => parse_card_exp(exp)?,
+                None => (String::new(), String::new()),
+            };
+            let number = match fields.card_number {
+                Some(number) => number,
+                None => rpassword::prompt_password("Card number: ")?,
+            };
+            let cvv = match fields.card_cvv {
+                Some(cvv) => cvv,
+                None => rpassword::prompt_password("Card CVV: ")?,
+            };
+            Item::new_card(
+                fields.title,
+                CardDetails {
+                    cardholder: fields.cardholder,
+                    number,
+                    exp_month,
+                    exp_year,
+                    cvv,
+                },
+                fields.note,
+            )
+        }
+    };
 
-    unlocked
-        .vault
-        .items
-        .push(Item::new(title, username, secret, url, note));
+    unlocked.vault.items.push(item);
     unlocked.save(path)?;
     println!("entry added");
     Ok(())
+}
+
+fn parse_card_exp(raw: &str) -> Result<(String, String)> {
+    let trimmed = raw.trim();
+    let Some((month, year)) = trimmed.split_once('/').or_else(|| trimmed.split_once('-')) else {
+        return Err(Error::Invalid(
+            "card expiration must be MM/YY or MM/YYYY".into(),
+        ));
+    };
+    let month = month.trim();
+    let year = year.trim();
+    let month_num: u8 = month
+        .parse()
+        .map_err(|_| Error::Invalid("card expiration month must be 01-12".into()))?;
+    if !(1..=12).contains(&month_num) {
+        return Err(Error::Invalid(
+            "card expiration month must be 01-12".into(),
+        ));
+    }
+    if !(year.len() == 2 || year.len() == 4) || !year.chars().all(|c| c.is_ascii_digit()) {
+        return Err(Error::Invalid(
+            "card expiration year must be YY or YYYY".into(),
+        ));
+    }
+    Ok((format!("{month_num:02}"), year.to_string()))
 }
 
 fn cmd_update(path: &Path, id: &str, fields: UpdateFields) -> Result<()> {
@@ -773,9 +917,14 @@ mod tests {
         .unwrap();
         assert_eq!(cli.vault, Some(PathBuf::from("my.vault")));
         match cli.command {
-            Command::List { search, favorites } => {
+            Command::List {
+                search,
+                favorites,
+                kind,
+            } => {
                 assert_eq!(search.as_deref(), Some("gh"));
                 assert!(favorites);
+                assert!(kind.is_none());
             }
             _ => panic!("expected List command"),
         }
@@ -868,5 +1017,84 @@ mod tests {
             "--clear-totp",
         ])
         .is_err());
+    }
+
+    #[test]
+    fn parses_add_and_list_kind_and_card_flags() {
+        let cli = Cli::try_parse_from([
+            "cifra",
+            "add",
+            "--kind",
+            "note",
+            "--title",
+            "WiFi",
+            "--note",
+            "pass123",
+        ])
+        .unwrap();
+        match cli.command {
+            Command::Add {
+                title, kind, note, ..
+            } => {
+                assert_eq!(title, "WiFi");
+                assert_eq!(kind, ItemKindArg::Note);
+                assert_eq!(note, "pass123");
+            }
+            _ => panic!("expected Add command"),
+        }
+
+        let cli = Cli::try_parse_from([
+            "cifra",
+            "add",
+            "--kind",
+            "card",
+            "--title",
+            "Visa",
+            "--cardholder",
+            "Deniz",
+            "--card-number",
+            "4111111111111111",
+            "--card-exp",
+            "09/28",
+            "--card-cvv",
+            "123",
+        ])
+        .unwrap();
+        match cli.command {
+            Command::Add {
+                title,
+                kind,
+                cardholder,
+                card_number,
+                card_exp,
+                card_cvv,
+                ..
+            } => {
+                assert_eq!(title, "Visa");
+                assert_eq!(kind, ItemKindArg::Card);
+                assert_eq!(cardholder, "Deniz");
+                assert_eq!(card_number.as_deref(), Some("4111111111111111"));
+                assert_eq!(card_exp.as_deref(), Some("09/28"));
+                assert_eq!(card_cvv.as_deref(), Some("123"));
+            }
+            _ => panic!("expected Add command"),
+        }
+
+        let cli = Cli::try_parse_from(["cifra", "list", "--kind", "card"]).unwrap();
+        match cli.command {
+            Command::List { kind, .. } => assert_eq!(kind, Some(ItemKindArg::Card)),
+            _ => panic!("expected List command"),
+        }
+
+        assert_eq!(
+            parse_card_exp("9/28").unwrap(),
+            ("09".to_string(), "28".to_string())
+        );
+        assert_eq!(
+            parse_card_exp("12/2028").unwrap(),
+            ("12".to_string(), "2028".to_string())
+        );
+        assert!(parse_card_exp("13/28").is_err());
+        assert!(parse_card_exp("invalid").is_err());
     }
 }

@@ -17,6 +17,31 @@ impl Drop for Previous {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ItemKind {
+    #[default]
+    Login,
+    Note,
+    Card,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CardDetails {
+    pub cardholder: String,
+    pub number: String,
+    pub exp_month: String,
+    pub exp_year: String,
+    pub cvv: String,
+}
+
+impl Drop for CardDetails {
+    fn drop(&mut self) {
+        self.number.zeroize();
+        self.cvv.zeroize();
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Item {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -24,6 +49,8 @@ pub struct Item {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pending: Option<String>,
     pub id: String,
+    #[serde(default)]
+    pub kind: ItemKind,
     pub title: String,
     pub username: String,
     pub password: String,
@@ -34,6 +61,8 @@ pub struct Item {
     pub favorite: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub totp_secret: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card: Option<CardDetails>,
 }
 
 impl Item {
@@ -48,6 +77,7 @@ impl Item {
             history: Vec::new(),
             pending: None,
             id: uuid::Uuid::new_v4().to_string(),
+            kind: ItemKind::Login,
             title: title.into(),
             username: username.into(),
             password: password.into(),
@@ -56,6 +86,47 @@ impl Item {
             created_at: now_secs(),
             favorite: false,
             totp_secret: None,
+            card: None,
+        }
+    }
+
+    pub fn new_note(title: impl Into<String>, note: impl Into<String>) -> Self {
+        Self {
+            history: Vec::new(),
+            pending: None,
+            id: uuid::Uuid::new_v4().to_string(),
+            kind: ItemKind::Note,
+            title: title.into(),
+            username: String::new(),
+            password: String::new(),
+            url: String::new(),
+            note: note.into(),
+            created_at: now_secs(),
+            favorite: false,
+            totp_secret: None,
+            card: None,
+        }
+    }
+
+    pub fn new_card(
+        title: impl Into<String>,
+        card: CardDetails,
+        note: impl Into<String>,
+    ) -> Self {
+        Self {
+            history: Vec::new(),
+            pending: None,
+            id: uuid::Uuid::new_v4().to_string(),
+            kind: ItemKind::Card,
+            title: title.into(),
+            username: String::new(),
+            password: String::new(),
+            url: String::new(),
+            note: note.into(),
+            created_at: now_secs(),
+            favorite: false,
+            totp_secret: None,
+            card: Some(card),
         }
     }
 
