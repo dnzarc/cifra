@@ -27,31 +27,42 @@
       <div class="poster-footer">Your keys.<br><i>Your rules.</i></div>
     </aside>
     <div class="lock-card">
-      <h1 id="lock-title">Welcome back</h1>
-      <p class="intro">Unlock your local vault to continue.</p>
+      <div class="lock-top-controls">
+        <select id="lock-theme-select" class="compact-select" aria-label="Theme">
+          <option value="system" data-i18n="theme_system">System</option>
+          <option value="light" data-i18n="theme_light">Light</option>
+          <option value="dark" data-i18n="theme_dark">Dark</option>
+        </select>
+        <button id="lock-lang-btn" class="btn ghost small compact-lang" type="button" aria-label="Language">EN</button>
+      </div>
+      <h1 id="lock-title" data-i18n="lock_welcome">Welcome back</h1>
+      <p class="intro" data-i18n="lock_intro">Unlock your local vault to continue.</p>
       <form id="lock-form" class="lock-form" novalidate>
         <div class="field">
-          <label for="vault-path">Vault file</label>
+          <label for="vault-path" data-i18n="vault_file">Vault file</label>
           <div class="input-row">
             <input id="vault-path" type="text" spellcheck="false" autocomplete="off" placeholder="C:\path\to\vault" />
-            <button id="browse-vault-btn" class="btn ghost" type="button">Browse…</button>
+            <button id="browse-vault-btn" class="btn ghost" type="button" data-i18n="browse">Browse…</button>
           </div>
         </div>
         <div class="field">
-          <label id="password-label" for="master-password">Master password</label>
+          <label id="password-label" for="master-password" data-i18n="master_password">Master password</label>
           <input id="master-password" type="password" autocomplete="current-password" placeholder="Enter your master password" />
         </div>
         <div class="field" id="confirm-field" hidden>
-          <label for="confirm-password">Repeat master password</label>
+          <label for="confirm-password" data-i18n="repeat_master_password">Repeat master password</label>
           <input id="confirm-password" type="password" autocomplete="new-password" placeholder="Repeat to confirm" />
         </div>
 
         <p id="lock-error" class="form-error" role="alert" hidden></p>
-        <button id="unlock-btn" class="btn primary block" type="submit">Unlock vault</button>
+        <button id="unlock-btn" class="btn primary block" type="submit" data-i18n="unlock_vault">Unlock vault</button>
       </form>
 
-      <button id="create-vault-btn" class="btn link" type="button">Create a new vault</button>
-      <p class="lock-foot">Stored on this device &middot; AES-256-GCM</p>
+      <div class="lock-links">
+        <button id="create-vault-btn" class="btn link" type="button" data-i18n="create_new_vault">Create a new vault</button>
+        <button id="lock-restore-btn" class="btn link" type="button" data-i18n="restore_from_backup" hidden>Restore from backup</button>
+      </div>
+      <p class="lock-foot" data-i18n="lock_foot">Stored on this device &middot; AES-256-GCM</p>
     </div>
   </section>
 
@@ -62,20 +73,27 @@
         <span>Cifra</span>
       </div>
       <nav class="tabs" role="tablist" aria-label="Sections">
-        <button class="tab active" role="tab" aria-selected="true" data-tab="vault" type="button">My vault</button>
-        <button class="tab" role="tab" aria-selected="false" data-tab="audit" type="button">Security <span id="audit-badge" class="badge" hidden></span></button>
+        <button class="tab active" role="tab" aria-selected="true" data-tab="vault" type="button" data-i18n="tab_vault">My vault</button>
+        <button class="tab" role="tab" aria-selected="false" data-tab="audit" type="button"><span data-i18n="tab_security">Security</span> <span id="audit-badge" class="badge" hidden></span></button>
       </nav>
       <div class="topbar-right">
         <span id="vault-name" class="vault-name"></span>
-        <label class="idle-setting" title="Lock after inactivity in the desktop app">Auto-lock
+        <label class="idle-setting" title="Lock after inactivity in the desktop app"><span data-i18n="auto_lock">Auto-lock</span>
           <select id="idle-minutes" aria-label="Lock desktop after inactivity">
             <option value="1">1 min</option>
             <option value="5" selected>5 min</option>
             <option value="15">15 min</option>
           </select>
         </label>
-        <button id="change-master-btn" class="btn small" type="button" title="Change master password">Password</button>
-        <button id="lock-btn" class="btn ghost small" type="button">Lock vault</button>
+        <select id="theme-select" class="topbar-select" aria-label="Theme">
+          <option value="system" data-i18n="theme_system">System</option>
+          <option value="light" data-i18n="theme_light">Light</option>
+          <option value="dark" data-i18n="theme_dark">Dark</option>
+        </select>
+        <button id="lang-btn" class="btn small topbar-pill" type="button" aria-label="Language">EN</button>
+        <button id="backup-restore-btn" class="btn small topbar-pill" type="button" data-i18n="backup_btn">Backup</button>
+        <button id="change-master-btn" class="btn small" type="button" title="Change master password" data-i18n="password_btn">Password</button>
+        <button id="lock-btn" class="btn ghost small" type="button" data-i18n="lock_vault">Lock vault</button>
       </div>
     </header>
 
@@ -87,10 +105,11 @@
             <kbd>Ctrl K</kbd>
           </div>
           <div class="list-meta">
-            <strong>Logins</strong><span id="item-count" aria-live="polite">0 entries</span>
+            <strong data-i18n="logins">Logins</strong><span id="item-count" aria-live="polite">0 entries</span>
             <button type="button" id="sort-logins" aria-pressed="false" title="Sort by name">A–Z ↓</button>
-            <button type="button" id="import-csv" title="Import a Brave, Chrome or Firefox CSV export">Import CSV</button>
-            <button type="button" id="new-entry-btn" title="Add a new entry">+ New</button>
+            <button type="button" id="import-csv" title="Import a Brave, Chrome or Firefox CSV export" data-i18n="import_csv">Import CSV</button>
+            <button type="button" id="export-csv" title="Export entries to a plaintext CSV file" data-i18n="export_csv">Export CSV</button>
+            <button type="button" id="new-entry-btn" title="Add a new entry" data-i18n="new_entry">+ New</button>
           </div>
           <div class="filters" role="group" aria-label="Filter logins">
             <button type="button" data-filter="all" aria-pressed="true">All</button>
@@ -238,30 +257,44 @@
         <div class="audit-inner">
           <div class="audit-head">
             <div>
-              <h2>Security check</h2>
-              <p class="hint">Weak, reused and breached passwords across your vault.</p>
+              <h2 data-i18n="audit_title">Security check</h2>
+              <p class="hint" data-i18n="audit_subtitle">Weak, reused and breached passwords across your vault.</p>
             </div>
-            <button id="btn-check-breaches" class="btn primary small" type="button">Check breaches online</button>
+            <div class="audit-head-actions">
+              <span id="breach-status" class="hint breach-status"></span>
+              <button id="btn-check-breaches" class="btn primary small" type="button" data-i18n="check_breaches">Check breaches online</button>
+            </div>
           </div>
 
           <div class="stats">
-            <div class="stat-card"><span class="stat-value" id="stat-weak">0</span><span class="stat-label">Weak</span></div>
-            <div class="stat-card"><span class="stat-value" id="stat-reused">0</span><span class="stat-label">Reused groups</span></div>
-            <div class="stat-card"><span class="stat-value" id="stat-breached">&ndash;</span><span class="stat-label">Breached</span></div>
+            <div class="stat-card stat-distinct"><span class="stat-value" id="stat-distinct">0 / 0</span><span class="stat-label" data-i18n="stat_distinct">Distinct / Total</span></div>
+            <div class="stat-card"><span class="stat-value" id="stat-weak">0</span><span class="stat-label" data-i18n="stat_weak">Weak</span></div>
+            <div class="stat-card"><span class="stat-value" id="stat-reused">0</span><span class="stat-label" data-i18n="stat_reused">Reused groups</span></div>
+            <div class="stat-card"><span class="stat-value" id="stat-breached">&ndash;</span><span class="stat-label" data-i18n="stat_breached">Breached</span></div>
           </div>
 
           <div class="audit-section">
-            <h3>Weak passwords</h3>
+            <h3 data-i18n="risk_queue">Prioritized risk queue</h3>
+            <p class="hint" data-i18n="risk_queue_hint">Ordered by severity: Breached → Reused → Weak.</p>
+            <ul id="audit-risk-queue" class="audit-list"></ul>
+          </div>
+
+          <div class="audit-section">
+            <h3 data-i18n="weak_passwords">Weak passwords</h3>
             <ul id="audit-weak-list" class="audit-list"></ul>
           </div>
           <div class="audit-section">
-            <h3>Reused passwords</h3>
+            <h3 data-i18n="reused_passwords">Reused passwords</h3>
             <ul id="audit-reused-list" class="audit-list"></ul>
           </div>
           <div class="audit-section">
-            <h3>Breached passwords</h3>
-            <p class="hint">Only the first five characters of each SHA-1 hash leave this machine.</p>
+            <h3 data-i18n="breached_passwords">Breached passwords</h3>
+            <p class="hint" data-i18n="breach_privacy_hint">Only the first five characters of each SHA-1 hash leave this machine.</p>
             <ul id="audit-breach-list" class="audit-list"></ul>
+          </div>
+          <div class="audit-section">
+            <h3 data-i18n="recent_changes">Recent password changes</h3>
+            <ul id="audit-recent-list" class="audit-list"></ul>
           </div>
         </div>
       </section>
@@ -270,27 +303,66 @@
 
   <div id="master-pw-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="cp-title" hidden>
     <div class="modal-card">
-      <h2 id="cp-title">Change master password</h2>
-      <p class="hint">Re-encrypts your vault with a fresh salt. Minimum 12 characters.</p>
+      <h2 id="cp-title" data-i18n="cp_title">Change master password</h2>
+      <p class="hint" data-i18n="cp_hint">Re-encrypts your vault with a fresh salt. Minimum 12 characters.</p>
       <form id="cp-form" class="lock-form" novalidate>
         <div class="field">
-          <label for="cp-current">Current master password</label>
+          <label for="cp-current" data-i18n="cp_current">Current master password</label>
           <input id="cp-current" type="password" autocomplete="current-password" />
         </div>
         <div class="field">
-          <label for="cp-new">New master password</label>
+          <label for="cp-new" data-i18n="cp_new">New master password</label>
           <input id="cp-new" type="password" autocomplete="new-password" placeholder="At least 12 characters" />
         </div>
         <div class="field">
-          <label for="cp-confirm">Repeat new master password</label>
+          <label for="cp-confirm" data-i18n="cp_confirm">Repeat new master password</label>
           <input id="cp-confirm" type="password" autocomplete="new-password" placeholder="Repeat to confirm" />
         </div>
         <p id="cp-error" class="form-error" role="alert" hidden></p>
         <div class="btn-row">
-          <button id="cp-submit" class="btn primary small" type="submit">Update password</button>
-          <button id="cp-cancel" class="btn ghost small" type="button">Cancel</button>
+          <button id="cp-submit" class="btn primary small" type="submit" data-i18n="cp_submit">Update password</button>
+          <button id="cp-cancel" class="btn ghost small" type="button" data-i18n="cancel">Cancel</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <div id="backup-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="backup-title" hidden>
+    <div class="modal-card">
+      <h2 id="backup-title" data-i18n="backup_title">Restore from backup</h2>
+      <p class="hint" data-i18n="backup_hint">Verify the .bak file with your master password and replace the current vault.</p>
+      <div id="backup-meta" class="backup-meta" hidden>
+        <div><span class="kv-label" data-i18n="backup_file_label">Backup file</span><span id="backup-path" class="backup-val"></span></div>
+        <div><span class="kv-label" data-i18n="backup_modified_label">Modified</span><span id="backup-modified" class="backup-val"></span></div>
+        <div><span class="kv-label" data-i18n="backup_size_label">Size</span><span id="backup-size" class="backup-val"></span></div>
+      </div>
+      <p id="backup-missing" class="hint" hidden data-i18n="backup_missing">No .bak backup file found for this vault.</p>
+      <form id="backup-form" class="lock-form" novalidate>
+        <div class="field">
+          <label for="backup-password" data-i18n="master_password">Master password</label>
+          <input id="backup-password" type="password" autocomplete="current-password" placeholder="Enter your master password" />
+        </div>
+        <label class="checkbox-field backup-confirm-row">
+          <input id="backup-confirm" type="checkbox" />
+          <span data-i18n="backup_confirm_text">I understand this will overwrite the current vault with the backup.</span>
+        </label>
+        <p id="backup-error" class="form-error" role="alert" hidden></p>
+        <div class="btn-row">
+          <button id="backup-submit" class="btn primary small" type="submit" data-i18n="backup_submit">Restore backup</button>
+          <button id="backup-cancel" class="btn ghost small" type="button" data-i18n="cancel">Cancel</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="export-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="export-title" hidden>
+    <div class="modal-card">
+      <h2 id="export-title" data-i18n="export_title">Export passwords to CSV</h2>
+      <div class="warning-box" role="alert" data-i18n="export_warning">Warning: The exported CSV file contains all your passwords in unencrypted plaintext. Anyone with access to this file can read them. Delete the file after use.</div>
+      <div class="btn-row">
+        <button id="export-confirm" class="btn primary small" type="button" data-i18n="export_confirm">Choose file &amp; export</button>
+        <button id="export-cancel" class="btn ghost small" type="button" data-i18n="cancel">Cancel</button>
+      </div>
     </div>
   </div>
 

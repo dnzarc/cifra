@@ -133,10 +133,29 @@ struct ReusedView {
 }
 
 #[derive(Serialize)]
+struct RecentChangeView {
+    id: String,
+    title: String,
+    changed_at: u64,
+}
+
+#[derive(Serialize)]
 struct AuditView {
     total: usize,
+    total_items: usize,
+    distinct_passwords: usize,
     weak: Vec<WeakView>,
     reused: Vec<ReusedView>,
+    recent_changes: Vec<RecentChangeView>,
+}
+
+#[derive(Serialize)]
+struct BackupInfoView {
+    exists: bool,
+    path: String,
+    version: Option<u32>,
+    size_bytes: Option<u64>,
+    modified_unix: Option<u64>,
 }
 
 #[derive(Serialize)]
@@ -458,11 +477,86 @@ fn generate_password(length: usize, symbols: bool) -> String {
 }
 
 #[tauri::command]
+fn backup_info(state: State<AppState>, path: Option<String>) -> Result<BackupInfoView, String> {
+    let path = chosen_path(&state, path)?;
+    match store::backup_info(&path) {
+        Ok(info) => {
+            let modified_unix = std::fs::metadata(&info.path)
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs());
+            Ok(BackupInfoView {
+                exists: true,
+                path: info.path.display().to_string(),
+                version: Some(info.version),
+                size_bytes: Some(info.size_bytes),
+                modified_unix,
+            })
+        }
+        Err(cifra_core::Error::VaultNotFound(missing)) => Ok(BackupInfoView {
+            exists: false,
+            path: missing.display().to_string(),
+            version: None,
+            size_bytes: None,
+            modified_unix: None,
+        }),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+#[tauri::command]
+fn restore_backup(
+    state: State<AppState>,
+    password: String,
+    path: Option<String>,
+) -> Result<VaultInfo, String> {
+    let path = chosen_path(&state, path)?;
+    store::restore_backup(&path, &password).map_err(|error| error.to_string())?;
+    let mut guard = state.unlocked.lock()?;
+    if guard.value.is_some() {
+        match store::open(&path, &password) {
+            Ok(reopened) => guard.begin(reopened),
+            Err(error) => {
+                guard.clear();
+                return Err(error.to_string());
+            }
+        }
+    }
+    drop(guard);
+    *state.path.lock().map_err(|_| busy())? = path;
+    Ok(info_for(&state))
+}
+
+#[tauri::command]
 fn audit_report(state: State<AppState>) -> Result<AuditView, String> {
     with_vault(&state, |unlocked| {
         let report = analyze::audit(&unlocked.vault);
+        let distinct_passwords = unlocked
+            .vault
+            .items
+            .iter()
+            .map(|item| item.password.as_str())
+            .collect::<HashSet<&str>>()
+            .len();
+        let mut recent_changes: Vec<RecentChangeView> = unlocked
+            .vault
+            .items
+            .iter()
+            .filter_map(|item| {
+                let changed_at = item.history_dates().into_iter().max()?;
+                Some(RecentChangeView {
+                    id: item.short_id().to_string(),
+                    title: item.title.clone(),
+                    changed_at,
+                })
+            })
+            .collect();
+        recent_changes.sort_by(|a, b| b.changed_at.cmp(&a.changed_at));
         Ok(AuditView {
             total: report.total,
+            total_items: unlocked.vault.items.len(),
+            distinct_passwords,
             weak: report
                 .weak
                 .into_iter()
@@ -483,6 +577,7 @@ fn audit_report(state: State<AppState>) -> Result<AuditView, String> {
                         .collect(),
                 })
                 .collect(),
+            recent_changes,
         })
     })
 }
@@ -545,6 +640,19 @@ fn import_csv(state: State<AppState>, csv_path: String) -> Result<ImportView, St
 }
 
 #[tauri::command]
+fn export_csv(state: State<AppState>, csv_path: String) -> Result<usize, String> {
+    let trimmed = csv_path.trim();
+    if trimmed.is_empty() {
+        return Err("export path is empty".to_string());
+    }
+    with_vault(&state, |unlocked| {
+        let csv = import::export_csv(&unlocked.vault.items).map_err(|error| error.to_string())?;
+        std::fs::write(trimmed, csv).map_err(|error| error.to_string())?;
+        Ok(unlocked.vault.items.len())
+    })
+}
+
+#[tauri::command]
 async fn check_breaches(state: State<'_, AppState>) -> Result<Vec<BreachView>, String> {
     let vault = with_vault(&state, |unlocked| Ok(unlocked.vault.clone()))?;
     let breaches = tauri::async_runtime::spawn_blocking(move || breach::check(&vault))
@@ -584,7 +692,10 @@ fn main() {
             copy_text,
             generate_password,
             audit_report,
+            backup_info,
+            restore_backup,
             import_csv,
+            export_csv,
             check_breaches
         ])
         .run(tauri::generate_context!())

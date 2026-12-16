@@ -23,10 +23,210 @@
     generated: null,
     audit: null,
     breaches: null,
+    breachChecking: false,
     mode: "unlock",
     vaultExists: false,
     deleteArmed: false
   };
+
+  // ---------- Theme & Localization ----------
+
+  var I18N = {
+    en: {
+      theme_system: "System",
+      theme_light: "Light",
+      theme_dark: "Dark",
+      lock_welcome: "Welcome back",
+      lock_intro: "Unlock your local vault to continue.",
+      lock_new_title: "New vault",
+      lock_new_intro: "Choose a file location and a strong master password.",
+      vault_file: "Vault file",
+      browse: "Browse\u2026",
+      master_password: "Master password",
+      new_master_password: "New master password",
+      repeat_master_password: "Repeat master password",
+      unlock_vault: "Unlock vault",
+      create_vault: "Create vault",
+      create_new_vault: "Create a new vault",
+      restore_from_backup: "Restore from backup",
+      lock_foot: "Stored on this device \u00b7 AES-256-GCM",
+      tab_vault: "My vault",
+      tab_security: "Security",
+      auto_lock: "Auto-lock",
+      backup_btn: "Backup",
+      password_btn: "Password",
+      lock_vault: "Lock vault",
+      logins: "Logins",
+      import_csv: "Import CSV",
+      export_csv: "Export CSV",
+      new_entry: "+ New",
+      search_placeholder: "Search vault",
+      master_pw_placeholder: "Enter your master password",
+      new_pw_placeholder: "At least 12 characters",
+      audit_title: "Security check",
+      audit_subtitle: "Weak, reused and breached passwords across your vault.",
+      check_breaches: "Check breaches online",
+      checking_breaches: "Checking\u2026",
+      breach_unchecked: "Not checked yet",
+      breach_last_check: "Last check: ",
+      stat_distinct: "Distinct / Total",
+      stat_weak: "Weak",
+      stat_reused: "Reused groups",
+      stat_breached: "Breached",
+      risk_queue: "Prioritized risk queue",
+      risk_queue_hint: "Ordered by severity: Breached \u2192 Reused \u2192 Weak.",
+      risk_empty: "No security risks detected.",
+      change_action: "Change",
+      weak_passwords: "Weak passwords",
+      reused_passwords: "Reused passwords",
+      breached_passwords: "Breached passwords",
+      breach_privacy_hint: "Only the first five characters of each SHA-1 hash leave this machine.",
+      recent_changes: "Recent password changes",
+      recent_empty: "No recent password changes.",
+      cp_title: "Change master password",
+      cp_hint: "Re-encrypts your vault with a fresh salt. Minimum 12 characters.",
+      cp_current: "Current master password",
+      cp_new: "New master password",
+      cp_confirm: "Repeat new master password",
+      cp_submit: "Update password",
+      backup_title: "Restore from backup",
+      backup_hint: "Verify the .bak file with your master password and replace the current vault.",
+      backup_file_label: "Backup file",
+      backup_modified_label: "Modified",
+      backup_size_label: "Size",
+      backup_missing: "No .bak backup file found for this vault.",
+      backup_confirm_text: "I understand this will overwrite the current vault with the backup.",
+      backup_submit: "Restore backup",
+      export_title: "Export passwords to CSV",
+      export_warning: "Warning: The exported CSV file contains all your passwords in unencrypted plaintext. Anyone with access to this file can read them. Delete the file after use.",
+      export_confirm: "Choose file & export",
+      cancel: "Cancel"
+    },
+    tr: {
+      theme_system: "Sistem",
+      theme_light: "A\u00e7\u0131k",
+      theme_dark: "Koyu",
+      lock_welcome: "Tekrar ho\u015f geldiniz",
+      lock_intro: "Devam etmek i\u00e7in yerel kasan\u0131z\u0131 a\u00e7\u0131n.",
+      lock_new_title: "Yeni kasa",
+      lock_new_intro: "Bir dosya konumu ve g\u00fc\u00e7l\u00fc bir ana parola se\u00e7in.",
+      vault_file: "Kasa dosyas\u0131",
+      browse: "G\u00f6zat\u2026",
+      master_password: "Ana parola",
+      new_master_password: "Yeni ana parola",
+      repeat_master_password: "Ana parolay\u0131 tekrarlay\u0131n",
+      unlock_vault: "Kasay\u0131 a\u00e7",
+      create_vault: "Kasa olu\u015ftur",
+      create_new_vault: "Yeni kasa olu\u015ftur",
+      restore_from_backup: "Yedekten geri y\u00fckle",
+      lock_foot: "Bu cihazda saklan\u0131r \u00b7 AES-256-GCM",
+      tab_vault: "Kasam",
+      tab_security: "G\u00fcvenlik",
+      auto_lock: "Oto-kilit",
+      backup_btn: "Yedek",
+      password_btn: "Parola",
+      lock_vault: "Kasay\u0131 kilitle",
+      logins: "Giri\u015fler",
+      import_csv: "CSV \u0130\u00e7e Aktar",
+      export_csv: "CSV D\u0131\u015fa Aktar",
+      new_entry: "+ Yeni",
+      search_placeholder: "Kasada ara",
+      master_pw_placeholder: "Ana parolan\u0131z\u0131 girin",
+      new_pw_placeholder: "En az 12 karakter",
+      audit_title: "G\u00fcvenlik kontrol\u00fc",
+      audit_subtitle: "Kasan\u0131zdaki zay\u0131f, tekrarlanan ve s\u0131zd\u0131r\u0131lm\u0131\u015f parolalar.",
+      check_breaches: "\u00c7evrimi\u00e7i ihlal kontrol\u00fc",
+      checking_breaches: "Kontrol ediliyor\u2026",
+      breach_unchecked: "Hen\u00fcz kontrol edilmedi",
+      breach_last_check: "Son kontrol: ",
+      stat_distinct: "Benzersiz / Toplam",
+      stat_weak: "Zay\u0131f",
+      stat_reused: "Tekrarlanan grup",
+      stat_breached: "\u0130hlal",
+      risk_queue: "\u00d6ncelikli risk kuyru\u011fu",
+      risk_queue_hint: "\u00d6nem s\u0131ras\u0131: \u0130hlal \u2192 Tekrarlanan \u2192 Zay\u0131f.",
+      risk_empty: "G\u00fcvenlik riski bulunamad\u0131.",
+      change_action: "De\u011fi\u015ftir",
+      weak_passwords: "Zay\u0131f parolalar",
+      reused_passwords: "Tekrarlanan parolalar",
+      breached_passwords: "\u0130hlal edilen parolalar",
+      breach_privacy_hint: "Yaln\u0131zca her SHA-1 \u00f6zetinin ilk be\u015f karakteri bu cihazdan \u00e7\u0131kar.",
+      recent_changes: "Son parola de\u011fi\u015fiklikleri",
+      recent_empty: "Yak\u0131n zamanda parola de\u011fi\u015fikli\u011fi yok.",
+      cp_title: "Ana parolay\u0131 de\u011fi\u015ftir",
+      cp_hint: "Kasan\u0131z\u0131 yeni bir tuzla yeniden \u015fifrelenir. En az 12 karakter.",
+      cp_current: "Mevcut ana parola",
+      cp_new: "Yeni ana parola",
+      cp_confirm: "Yeni ana parolay\u0131 tekrarlay\u0131n",
+      cp_submit: "Parolay\u0131 g\u00fcncelle",
+      backup_title: "Yedekten geri y\u00fckle",
+      backup_hint: ".bak dosyas\u0131n\u0131 ana parolan\u0131zla do\u011frulay\u0131p mevcut kasan\u0131n \u00fczerine yaz\u0131n.",
+      backup_file_label: "Yedek dosyas\u0131",
+      backup_modified_label: "De\u011fi\u015ftirilme",
+      backup_size_label: "Boyut",
+      backup_missing: "Bu kasa i\u00e7in .bak yedek dosyas\u0131 bulunamad\u0131.",
+      backup_confirm_text: "Bunun mevcut kasan\u0131n \u00fczerine yede\u011fi yazaca\u011f\u0131n\u0131 anl\u0131yorum.",
+      backup_submit: "Yede\u011fi geri y\u00fckle",
+      export_title: "Parolalar\u0131 CSV olarak d\u0131\u015fa aktar",
+      export_warning: "Uyar\u0131: D\u0131\u015fa aktar\u0131lan CSV dosyas\u0131 t\u00fcm parolalar\u0131n\u0131z\u0131 \u015fifresiz d\u00fcz metin olarak i\u00e7erir. Dosyaya eri\u015fen herkes bunlar\u0131 okuyabilir. Kulland\u0131ktan sonra dosyay\u0131 silin.",
+      export_confirm: "Dosya se\u00e7 ve d\u0131\u015fa aktar",
+      cancel: "\u0130ptal"
+    }
+  };
+
+  var currentLang = "en";
+  try {
+    var savedLang = localStorage.getItem("cifra.lang");
+    if (savedLang === "en" || savedLang === "tr") currentLang = savedLang;
+  } catch {}
+
+  function t(key) {
+    return (I18N[currentLang] && I18N[currentLang][key]) || I18N.en[key] || key;
+  }
+
+  function applyLang(lang) {
+    currentLang = lang === "tr" ? "tr" : "en";
+    try { localStorage.setItem("cifra.lang", currentLang); } catch {}
+    document.documentElement.lang = currentLang;
+    document.querySelectorAll("[data-i18n]").forEach(function (el) {
+      var key = el.getAttribute("data-i18n");
+      if (key) el.textContent = t(key);
+    });
+    $("search").placeholder = t("search_placeholder");
+    var label = currentLang.toUpperCase();
+    $("lang-btn").textContent = label;
+    $("lock-lang-btn").textContent = label;
+    if (!$("lock").hidden) {
+      if (state.mode === "create") {
+        $("lock-title").textContent = t("lock_new_title");
+        document.querySelector(".intro").textContent = t("lock_new_intro");
+        $("unlock-btn").textContent = t("create_vault");
+        $("password-label").textContent = t("new_master_password");
+        $("master-password").placeholder = t("new_pw_placeholder");
+      } else {
+        $("lock-title").textContent = t("lock_welcome");
+        document.querySelector(".intro").textContent = t("lock_intro");
+        $("unlock-btn").textContent = t("unlock_vault");
+        $("password-label").textContent = t("master_password");
+        $("master-password").placeholder = t("master_pw_placeholder");
+      }
+    }
+    if (state.audit) renderAudit();
+  }
+
+  var currentTheme = "system";
+  try {
+    var savedTheme = localStorage.getItem("cifra.theme");
+    if (["system", "light", "dark"].includes(savedTheme)) currentTheme = savedTheme;
+  } catch {}
+
+  function applyTheme(theme) {
+    currentTheme = ["system", "light", "dark"].includes(theme) ? theme : "system";
+    try { localStorage.setItem("cifra.theme", currentTheme); } catch {}
+    document.documentElement.setAttribute("data-theme", currentTheme);
+    $("theme-select").value = currentTheme;
+    $("lock-theme-select").value = currentTheme;
+  }
 
   function messageOf(error) {
     if (!error) return "unknown error";
@@ -77,7 +277,26 @@
     if (cmd === "create_vault") return { path: args.path || "", exists: true, unlocked: true };
     if (cmd === "plugin:dialog|save") return "C:\\Users\\you\\Documents\\Cifra\\demo.vault";
     if (cmd === "plugin:dialog|open") return "C:\\Vaults\\Personal.vault";
+    if (cmd === "backup_info") {
+      var basePath = args.path || "C:\\Vaults\\Personal.vault";
+      return {
+        exists: true,
+        path: basePath + ".bak",
+        version: 1,
+        size_bytes: 4096,
+        modified_unix: Math.floor(Date.now() / 1000) - 3600
+      };
+    }
+    if (cmd === "restore_backup") {
+      if (args.password !== mockMasterPassword) throw new Error("wrong master password or corrupted vault");
+      return {
+        path: args.path || "C:\\Vaults\\Personal.vault",
+        exists: true,
+        unlocked: !$("app").hidden
+      };
+    }
     if (cmd === "import_csv") return { added: 2, skipped: 1, total: mockItems.length + 2 };
+    if (cmd === "export_csv") return mockItems.length;
     if (cmd === "lock") return null;
     if (cmd === "list_items") return mockItems.map(mockView);
     if (cmd === "reveal") {
@@ -162,13 +381,28 @@
     if (cmd === "audit_report") {
       var weak = [];
       var groups = {};
+      var distinctSet = new Set();
+      var recent = [];
       mockItems.forEach(function (item) {
+        distinctSet.add(item.password);
         if (item.password.length < 12) weak.push({ id: item.short_id, title: item.title, reason: "short" });
         if (!groups[item.password]) groups[item.password] = [];
         groups[item.password].push({ id: item.short_id, title: item.title });
+        if (item.history && item.history.length) {
+          var maxDate = item.history.reduce(function (m, h) { return h.date > m ? h.date : m; }, 0);
+          recent.push({ id: item.short_id, title: item.title, changed_at: maxDate });
+        }
       });
+      recent.sort(function (a, b) { return b.changed_at - a.changed_at; });
       var reused = Object.keys(groups).filter(function (key) { return groups[key].length > 1; }).map(function (key) { return { items: groups[key] }; });
-      return { total: mockItems.length, weak: weak, reused: reused };
+      return {
+        total: mockItems.length,
+        total_items: mockItems.length,
+        distinct_passwords: distinctSet.size,
+        weak: weak,
+        reused: reused,
+        recent_changes: recent
+      };
     }
     if (cmd === "check_breaches") {
       await new Promise(function (resolve) { setTimeout(resolve, 700); });
@@ -209,7 +443,24 @@
     return String(value);
   }
 
+  function formatBytes(bytes) {
+    if (bytes === null || bytes === undefined) return "\u2014";
+    if (bytes < 1024) return bytes + " B";
+    if (bytes < 1048576) return (bytes / 1024).toFixed(1).replace(".0", "") + " KB";
+    return (bytes / 1048576).toFixed(1).replace(".0", "") + " MB";
+  }
+
   // ---------- Lock screen ----------
+
+  async function refreshLockBackupButton() {
+    try {
+      var path = $("vault-path").value.trim() || null;
+      var info = await invoke("backup_info", { path: path });
+      $("lock-restore-btn").hidden = !(info && info.exists);
+    } catch {
+      $("lock-restore-btn").hidden = true;
+    }
+  }
 
   function showLockError(message) {
     var el = $("lock-error");
@@ -218,30 +469,36 @@
   }
 
   function resetLockScreen() {
-    $("lock-title").textContent = "Welcome back";
-    document.querySelector(".intro").textContent = "Unlock your local vault to continue.";
+    $("lock-title").textContent = t("lock_welcome");
+    document.querySelector(".intro").textContent = t("lock_intro");
     state.mode = "unlock";
     $("create-vault-btn").hidden = false;
     $("confirm-field").hidden = true;
-    $("unlock-btn").textContent = "Unlock vault";
-    $("password-label").textContent = "Master password";
-    $("master-password").placeholder = "Enter your master password";
+    $("unlock-btn").textContent = t("unlock_vault");
+    $("password-label").textContent = t("master_password");
+    $("master-password").placeholder = t("master_pw_placeholder");
     $("master-password").value = "";
     $("confirm-password").value = "";
     $("lock-error").hidden = true;
   }
 
   on("create-vault-btn", "click", function () {
-    $("lock-title").textContent = "New vault";
-    document.querySelector(".intro").textContent = "Choose a file location and a strong master password.";
+    $("lock-title").textContent = t("lock_new_title");
+    document.querySelector(".intro").textContent = t("lock_new_intro");
     state.mode = "create";
     $("create-vault-btn").hidden = true;
     $("confirm-field").hidden = false;
-    $("unlock-btn").textContent = "Create vault";
-    $("password-label").textContent = "New master password";
-    $("master-password").placeholder = "At least 12 characters";
+    $("unlock-btn").textContent = t("create_vault");
+    $("password-label").textContent = t("new_master_password");
+    $("master-password").placeholder = t("new_pw_placeholder");
     $("master-password").focus();
   });
+
+  on("vault-path", "change", refreshLockBackupButton);
+  on("theme-select", "change", function () { applyTheme(this.value); });
+  on("lock-theme-select", "change", function () { applyTheme(this.value); });
+  on("lang-btn", "click", function () { applyLang(currentLang === "en" ? "tr" : "en"); });
+  on("lock-lang-btn", "click", function () { applyLang(currentLang === "en" ? "tr" : "en"); });
 
   on("browse-vault-btn", "click", async function () {
     var current = $("vault-path").value.trim();
@@ -264,6 +521,7 @@
       if (creating && !/\.vault$/i.test(chosen)) chosen += ".vault";
       $("vault-path").value = chosen;
       showVaultName(chosen);
+      refreshLockBackupButton();
     } catch (error) {
       toast("Could not open file dialog: " + messageOf(error));
     }
@@ -393,6 +651,110 @@
     }
   });
 
+  on("export-csv", "click", function () {
+    $("export-modal").hidden = false;
+    $("export-confirm").focus();
+  });
+
+  on("export-cancel", "click", function () {
+    $("export-modal").hidden = true;
+  });
+
+  on("export-confirm", "click", async function () {
+    $("export-modal").hidden = true;
+    var button = $("export-csv");
+    button.disabled = true;
+    try {
+      var chosen = await dispatch("plugin:dialog|save", { options: {
+        title: "Export passwords CSV",
+        defaultPath: "cifra-export.csv",
+        filters: [{ name: "CSV export", extensions: ["csv"] }]
+      }});
+      if (typeof chosen !== "string" || !chosen) return;
+      if (!/\.csv$/i.test(chosen)) chosen += ".csv";
+      var count = await invoke("export_csv", { csvPath: chosen });
+      toast("Exported " + count + " entries. Delete the plaintext CSV when done.");
+    } catch (error) {
+      toast("Export failed: " + messageOf(error));
+    } finally {
+      button.disabled = false;
+    }
+  });
+
+  async function openBackupModal() {
+    $("backup-form").reset();
+    $("backup-error").hidden = true;
+    $("backup-meta").hidden = true;
+    $("backup-missing").hidden = true;
+    $("backup-submit").disabled = true;
+    $("backup-modal").hidden = false;
+    try {
+      var path = $("app").hidden ? ($("vault-path").value.trim() || null) : null;
+      var info = await invoke("backup_info", { path: path });
+      if (info && info.exists) {
+        $("backup-path").textContent = info.path || "";
+        $("backup-modified").textContent = info.modified_unix ? new Date(info.modified_unix * 1000).toLocaleString() : "\u2014";
+        $("backup-size").textContent = formatBytes(info.size_bytes) + (info.version ? " (v" + info.version + ")" : "");
+        $("backup-meta").hidden = false;
+        $("backup-submit").disabled = false;
+      } else {
+        $("backup-missing").hidden = false;
+      }
+    } catch (error) {
+      $("backup-error").textContent = messageOf(error);
+      $("backup-error").hidden = false;
+    }
+    $("backup-password").focus();
+  }
+
+  on("lock-restore-btn", "click", openBackupModal);
+  on("backup-restore-btn", "click", openBackupModal);
+  on("backup-cancel", "click", function () {
+    $("backup-modal").hidden = true;
+    $("backup-form").reset();
+    $("backup-error").hidden = true;
+  });
+
+  on("backup-form", "submit", async function (event) {
+    event.preventDefault();
+    $("backup-error").hidden = true;
+    var password = $("backup-password").value;
+    if (!password) {
+      $("backup-error").textContent = "Enter your master password.";
+      $("backup-error").hidden = false;
+      $("backup-password").focus();
+      return;
+    }
+    if (!$("backup-confirm").checked) {
+      $("backup-error").textContent = "Confirm that you want to overwrite the current vault.";
+      $("backup-error").hidden = false;
+      $("backup-confirm").focus();
+      return;
+    }
+    var btn = $("backup-submit");
+    btn.disabled = true;
+    try {
+      var path = $("app").hidden ? ($("vault-path").value.trim() || null) : null;
+      await invoke("restore_backup", { password: password, path: path });
+      $("backup-modal").hidden = true;
+      $("backup-form").reset();
+      if (!$("app").hidden) {
+        await refreshAll();
+        if (state.items.length) selectItem(state.items[0].id);
+        else renderDetail();
+      } else {
+        await refreshLockBackupButton();
+        $("master-password").focus();
+      }
+      toast("Vault restored from backup");
+    } catch (error) {
+      $("backup-error").textContent = messageOf(error);
+      $("backup-error").hidden = false;
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
   function showVaultName(path) {
     $("vault-name").textContent = path.replaceAll(String.fromCharCode(92), "/").split("/").pop();
     $("vault-name").title = path;
@@ -425,8 +787,10 @@
     $("cp-error").hidden = true;
     $("new-entry-panel").hidden = true;
     $("master-pw-modal").hidden = true;
+    $("backup-modal").hidden = true;
+    $("export-modal").hidden = true;
     $("search").value = "";
-    for (const id of ["detail-title","detail-url","detail-username","detail-note","audit-weak-list","audit-reused-list","change-target","history-version"]) {
+    for (const id of ["detail-title","detail-url","detail-username","detail-note","audit-risk-queue","audit-weak-list","audit-reused-list","audit-recent-list","change-target","history-version"]) {
       $(id).replaceChildren();
     }
     $("detail-url").removeAttribute("title");
@@ -447,9 +811,11 @@
     $("toast").hidden = true;
     $("app").hidden = true;
     $("lock").hidden = false;
+    $("stat-distinct").textContent = "0 / 0";
     $("stat-breached").textContent = "\u2013";
     $("audit-breach-list").innerHTML = "";
     resetLockScreen();
+    refreshLockBackupButton();
     try {
       await locking;
       $("unlock-btn").disabled = false;
@@ -463,6 +829,16 @@
 
   on("search", "input", renderList);
   document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && !$("backup-modal").hidden) {
+      $("backup-modal").hidden = true;
+      $("backup-form").reset();
+      $("backup-error").hidden = true;
+      return;
+    }
+    if (e.key === "Escape" && !$("export-modal").hidden) {
+      $("export-modal").hidden = true;
+      return;
+    }
     if ($("app").hidden) return;
     if (e.ctrlKey && e.key.toLowerCase() === "k") {
       e.preventDefault();
@@ -495,10 +871,41 @@
       if (first) event.key === "Enter" ? first.click() : first.focus();
     }
   });
+  function localSiteHost(rawUrl) {
+    var trimmed = String(rawUrl || "").trim();
+    if (!trimmed) return "";
+    try {
+      var parsed = new URL(/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed) ? trimmed : "https://" + trimmed);
+      return (parsed.hostname || "").replace(/^www\./i, "");
+    } catch {
+      return "";
+    }
+  }
+
+  function siteMonogram(item) {
+    var host = localSiteHost(item.url);
+    if (host) {
+      var parts = host.split(".").filter(Boolean);
+      var label = parts.length >= 2 && parts[0].length <= 2 ? parts[1] : parts[0];
+      var chars = Array.from(label.toUpperCase()).filter(function (c) { return /[A-Z0-9]/.test(c); });
+      if (chars.length >= 2) return chars[0] + chars[1];
+      if (chars.length === 1) return chars[0];
+    }
+    var title = (item.title || "?").trim();
+    var words = title.split(/\s+/).filter(Boolean);
+    if (words.length >= 2) {
+      return (Array.from(words[0].toUpperCase())[0] || "") + (Array.from(words[1].toUpperCase())[0] || "");
+    }
+    var tchars = Array.from(title.toUpperCase());
+    return tchars.slice(0, 2).join("") || "?";
+  }
+
   function mark(element, item) {
-    var name = (item.title || item.url || "?").trim();
-    element.textContent = Array.from(name.toUpperCase())[0] || "?";
-    element.dataset.tone = String(Array.from(name).reduce((v,c) => v + c.codePointAt(0), 0) % 6);
+    var host = localSiteHost(item.url);
+    var seed = host || (item.title || item.url || "?").trim();
+    element.textContent = siteMonogram(item);
+    element.title = host || item.title || "";
+    element.dataset.tone = String(Array.from(seed).reduce((v,c) => v + c.codePointAt(0), 0) % 6);
   }
 
   let filter = "all";
@@ -1088,12 +1495,132 @@
     document.querySelector(".item.selected")?.scrollIntoView({block:"nearest"});
   }
 
+  function openChangeForShortId(shortId) {
+    selectByShortId(shortId);
+    var rotateCard = document.querySelector("#detail-body .rotate-card:not(#history)");
+    if (rotateCard && typeof rotateCard.scrollIntoView === "function") {
+      rotateCard.scrollIntoView({ block: "nearest" });
+    }
+    var targetBtn = !$("pending-actions").hidden ? $("copy-pending") : $("prepare-change");
+    if (targetBtn && !targetBtn.hidden) targetBtn.focus();
+  }
+
+  function updateBreachStatus() {
+    var el = $("breach-status");
+    if (!el) return;
+    if (state.breachChecking) {
+      el.textContent = t("checking_breaches");
+      return;
+    }
+    var lastCheck = null;
+    try { lastCheck = localStorage.getItem("cifra.lastBreachCheck"); } catch {}
+    if (lastCheck) {
+      var ts = Number(lastCheck);
+      el.textContent = t("breach_last_check") + (Number.isFinite(ts) ? new Date(ts).toLocaleString() : lastCheck);
+    } else {
+      el.textContent = t("breach_unchecked");
+    }
+  }
+
+  function renderRiskQueue() {
+    var list = $("audit-risk-queue");
+    if (!list) return;
+    list.innerHTML = "";
+    var audit = state.audit;
+    if (!audit) return;
+
+    var rows = [];
+    (state.breaches || []).forEach(function (finding) {
+      rows.push({
+        id: finding.id,
+        title: finding.title,
+        chipClass: "breach",
+        chipText: "breached",
+        meta: "seen " + formatCount(finding.count) + " times"
+      });
+    });
+    (audit.reused || []).forEach(function (group) {
+      var count = group.items.length;
+      group.items.forEach(function (entry) {
+        rows.push({
+          id: entry.id,
+          title: entry.title,
+          chipClass: "reused",
+          chipText: "reused",
+          meta: count + " accounts"
+        });
+      });
+    });
+    (audit.weak || []).forEach(function (finding) {
+      rows.push({
+        id: finding.id,
+        title: finding.title,
+        chipClass: "weak",
+        chipText: "weak",
+        meta: finding.reason
+      });
+    });
+
+    if (!rows.length) {
+      list.appendChild(emptyRow(t("risk_empty")));
+      return;
+    }
+
+    rows.forEach(function (row) {
+      var li = document.createElement("li");
+      li.className = "audit-item audit-risk-item";
+
+      var title = document.createElement("span");
+      title.className = "audit-item-title";
+      title.textContent = row.title;
+
+      var chip = document.createElement("span");
+      chip.className = "chip " + row.chipClass;
+      chip.textContent = row.chipText;
+
+      var meta = document.createElement("span");
+      meta.className = "audit-item-meta";
+      meta.textContent = row.meta;
+
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn primary small audit-change-btn";
+      btn.textContent = t("change_action");
+      btn.addEventListener("click", function () { openChangeForShortId(row.id); });
+
+      li.appendChild(title);
+      li.appendChild(chip);
+      li.appendChild(meta);
+      li.appendChild(btn);
+      list.appendChild(li);
+    });
+  }
+
+  function renderRecentChanges() {
+    var list = $("audit-recent-list");
+    if (!list) return;
+    list.innerHTML = "";
+    var recent = (state.audit && state.audit.recent_changes) || [];
+    if (!recent.length) {
+      list.appendChild(emptyRow(t("recent_empty")));
+      return;
+    }
+    recent.forEach(function (entry) {
+      var dateText = entry.changed_at ? new Date(entry.changed_at * 1000).toLocaleString() : "";
+      list.appendChild(auditRow(entry.title, dateText, "reused", entry.id, "updated"));
+    });
+  }
+
   function renderAudit() {
     var audit = state.audit;
     if (!audit) return;
 
+    var totalItems = audit.total_items !== undefined ? audit.total_items : audit.total;
+    var distinctPasswords = audit.distinct_passwords !== undefined ? audit.distinct_passwords : totalItems;
+    $("stat-distinct").textContent = distinctPasswords + " / " + totalItems;
     $("stat-weak").textContent = String(audit.weak.length);
     $("stat-reused").textContent = String(audit.reused.length);
+    updateBreachStatus();
 
     var badge = $("audit-badge");
     var issues = audit.weak.length + audit.reused.length;
@@ -1144,7 +1671,9 @@
     if (state.breaches) {
       $("stat-breached").textContent = String(state.breaches.length);
     }
+    renderRiskQueue();
     renderBreaches();
+    renderRecentChanges();
   }
 
   function renderBreaches() {
@@ -1165,25 +1694,32 @@
 
   on("btn-check-breaches", "click", async function () {
     var button = $("btn-check-breaches");
-    var original = button.textContent;
     button.disabled = true;
-    button.textContent = "Checking\u2026";
+    state.breachChecking = true;
+    button.textContent = t("checking_breaches");
+    updateBreachStatus();
     try {
       state.breaches = await invoke("check_breaches");
+      try { localStorage.setItem("cifra.lastBreachCheck", String(Date.now())); } catch {}
       $("stat-breached").textContent = String(state.breaches.length);
+      renderRiskQueue();
       renderBreaches();
       toast("Breach check finished");
     } catch (error) {
       toast("Online check failed: " + messageOf(error));
     } finally {
+      state.breachChecking = false;
       button.disabled = false;
-      button.textContent = original;
+      button.textContent = t("check_breaches");
+      updateBreachStatus();
     }
   });
 
   // ---------- Boot ----------
 
   async function boot() {
+    applyTheme(currentTheme);
+    applyLang(currentLang);
     resetLockScreen();
     try {
       var info = await invoke("vault_info");
@@ -1194,6 +1730,7 @@
     } catch (error) {
       // leave the path empty; the user can still type one
     }
+    await refreshLockBackupButton();
     $("master-password").focus();
   }
 
