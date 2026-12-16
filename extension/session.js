@@ -111,7 +111,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   session.reply = reply;
   try {
     session.port.postMessage(msg.type === "open"
-      ? {origin:msg.origin, password:msg.password, keep:true}
+      ? (msg.hello ? {origin:msg.origin, hello:true, keep:true} : {origin:msg.origin, password:msg.password, keep:true})
       : msg.type === "lookup" ? msg.origin
       : msg.type === "save" ? {save:msg.save}
       : msg.index);

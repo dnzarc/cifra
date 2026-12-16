@@ -113,13 +113,17 @@ test("popup error messages distinguish host error codes",()=>{
   const expired = context.errorMessage("session_expired");
   const changed = context.errorMessage("vault_changed");
   const noHost = context.errorMessage("host_not_found");
+  const helloFailed = context.errorMessage("hello_failed");
+  const helloUnavailable = context.errorMessage("hello_unavailable");
   assert.match(badPw, /Wrong master password/);
   assert.match(badPw, /Check the host/);
   assert.match(missing, /Vault not found/);
   assert.match(expired, /Session expired/);
   assert.match(changed, /Vault changed/);
   assert.match(noHost, /Native host not installed/);
-  assert.equal(new Set([badPw, missing, expired, changed, noHost]).size, 5);
+  assert.match(helloFailed, /Windows Hello verification failed/);
+  assert.match(helloUnavailable, /Windows Hello is not enabled or unavailable/);
+  assert.equal(new Set([badPw, missing, expired, changed, noHost, helloFailed, helloUnavailable]).size, 7);
 });
 
 function inlineFixture() {

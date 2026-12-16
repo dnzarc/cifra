@@ -166,3 +166,44 @@ test('inline-pick requires armed origin/documentId and save forwards to host', (
   assert.deepEqual(structuredClone(saved.data), { saved: 'created' });
   assert.deepEqual(structuredClone(posted.at(-1)), { save: { title: 'Login', username: 'alice', password: 'new' } });
 });
+
+test('hello open forwards hello flag and handles hello_unavailable / hello_failed', () => {
+  let listen, receive, disconnected = false;
+  const posted = [];
+  let nextReply = [];
+  const runtime = {
+    onMessage: { addListener: f => listen = f },
+    getURL: file => 'chrome-extension://fixture/' + file,
+    connectNative: () => ({
+      onDisconnect: { addListener() {} },
+      onMessage: { addListener: f => receive = f },
+      disconnect() { disconnected = true; },
+      postMessage(msg) {
+        posted.push(msg);
+        receive(nextReply);
+      }
+    })
+  };
+  vm.runInNewContext(fs.readFileSync('extension/session.js', 'utf8'), {
+    chrome: { runtime }, Date: { now: () => 1000 }, setTimeout() {}, clearTimeout() {}
+  });
+  const callPopup = msg => {
+    let result;
+    listen(msg, { documentId: 'pop1', url: runtime.getURL('popup.html') }, r => result = r);
+    return result;
+  };
+
+  nextReply = [['Example', 'alice']];
+  const ok = callPopup({ type: 'open', origin: 'https://login.test', hello: true });
+  assert.equal(ok.until, 301000);
+  assert.deepEqual(structuredClone(posted.at(-1)), { origin: 'https://login.test', hello: true, keep: true });
+
+  for (const code of ['hello_unavailable', 'hello_failed']) {
+    disconnected = false;
+    nextReply = { error: code };
+    const err = callPopup({ type: 'open', origin: 'https://login.test', hello: true });
+    assert.equal(err.error, code);
+    assert.ok(disconnected);
+    assert.equal(callPopup({ type: 'status' }).until, 0);
+  }
+});

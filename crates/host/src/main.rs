@@ -11,7 +11,10 @@ use zeroize::{Zeroize, Zeroizing};
 #[serde(deny_unknown_fields)]
 struct Request {
     origin: String,
+    #[serde(default)]
     password: String,
+    #[serde(default)]
+    hello: bool,
     #[serde(default)]
     keep: bool,
 }
@@ -55,6 +58,24 @@ fn send_error(w: &mut impl Write, code: &str) {
     let _ = send(w, serde_json::json!({ "error": code }));
 }
 
+fn hello_error_code(err: &cifra_core::error::Error) -> &'static str {
+    match err {
+        cifra_core::error::Error::VaultNotFound(_) => "vault_not_found",
+        cifra_core::error::Error::Io(e) if e.kind() == io::ErrorKind::NotFound => "vault_not_found",
+        cifra_core::error::Error::Invalid(msg)
+            if msg.contains("not enabled")
+                || msg.contains("not present")
+                || msg.contains("not configured")
+                || msg.contains("disabled by system policy")
+                || msg.contains("only supported on Windows")
+                || msg.contains("config directory is unavailable") =>
+        {
+            "hello_unavailable"
+        }
+        _ => "hello_failed",
+    }
+}
+
 fn session(path: &std::path::Path, r: &mut impl Read, w: &mut impl Write) -> Option<()> {
     let req: Request = read(r)?;
     let Some(mut site) = origin(&req.origin).filter(|s| s == &req.origin) else {
@@ -70,19 +91,29 @@ fn session(path: &std::path::Path, r: &mut impl Read, w: &mut impl Write) -> Opt
             return None;
         }
     };
-    let mut unlocked = match store::open(path, &req.password) {
-        Ok(u) => u,
-        Err(cifra_core::error::Error::VaultNotFound(_)) => {
-            send_error(w, "vault_not_found");
-            return None;
+    let mut unlocked = if req.hello {
+        match cifra_core::hello::unlock_with_hello(path) {
+            Ok(u) => u,
+            Err(err) => {
+                send_error(w, hello_error_code(&err));
+                return None;
+            }
         }
-        Err(cifra_core::error::Error::Io(e)) if e.kind() == io::ErrorKind::NotFound => {
-            send_error(w, "vault_not_found");
-            return None;
-        }
-        Err(_) => {
-            send_error(w, "bad_password");
-            return None;
+    } else {
+        match store::open(path, &req.password) {
+            Ok(u) => u,
+            Err(cifra_core::error::Error::VaultNotFound(_)) => {
+                send_error(w, "vault_not_found");
+                return None;
+            }
+            Err(cifra_core::error::Error::Io(e)) if e.kind() == io::ErrorKind::NotFound => {
+                send_error(w, "vault_not_found");
+                return None;
+            }
+            Err(_) => {
+                send_error(w, "bad_password");
+                return None;
+            }
         }
     };
     drop(req);
@@ -544,5 +575,52 @@ mod tests {
         assert_eq!(item.history_dates().len(), 1);
         item.restore_password(0).unwrap();
         assert_eq!(item.password, pw1);
+    }
+
+    #[test]
+    fn hello_request_deserialization_and_unavailable_error() {
+        let req: Request = serde_json::from_str(
+            r#"{"origin":"https://example.test","hello":true,"keep":true}"#,
+        )
+        .unwrap();
+        assert_eq!(req.origin, "https://example.test");
+        assert!(req.hello);
+        assert!(req.keep);
+        assert!(req.password.is_empty());
+
+        let legacy: Request =
+            serde_json::from_str(r#"{"origin":"https://example.test","password":"pw"}"#).unwrap();
+        assert!(!legacy.hello);
+        assert!(!legacy.keep);
+        assert_eq!(legacy.password, "pw");
+
+        assert_eq!(
+            hello_error_code(&cifra_core::error::Error::Invalid(
+                "Windows Hello is not enabled for this vault".into()
+            )),
+            "hello_unavailable"
+        );
+        assert_eq!(
+            hello_error_code(&cifra_core::error::Error::Invalid(
+                "Windows Hello verification was canceled".into()
+            )),
+            "hello_failed"
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("hello.vault");
+        let key = cifra_core::generate::password(24, true);
+        store::init(&path, &key).unwrap();
+
+        let mut input = vec![];
+        send(
+            &mut input,
+            serde_json::json!({"origin":"https://example.test","hello":true,"keep":true}),
+        )
+        .unwrap();
+        let mut output = vec![];
+        assert!(session(&path, &mut input.as_slice(), &mut output).is_none());
+        let err: serde_json::Value = read(&mut output.as_slice()).unwrap();
+        assert_eq!(err["error"], "hello_unavailable");
     }
 }

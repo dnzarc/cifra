@@ -1,5 +1,6 @@
 const form = document.querySelector("form");
 const field = document.querySelector("input");
+const helloButton = document.querySelector("#hello");
 const choices = document.querySelector("#choices");
 const statusLine = document.querySelector("[role=status]");
 const actions = document.querySelector("#actions");
@@ -214,6 +215,8 @@ form.onsubmit = event => {
   lookup(false);
 };
 
+helloButton.onclick = () => lookup(false, true);
+
 const FAILURE_MESSAGE = "Check the host, vault path and master password. Reopen to retry.";
 function errorMessage(code) {
   switch (code) {
@@ -229,14 +232,18 @@ function errorMessage(code) {
       return "Unsupported page origin.";
     case "host_not_found":
       return "Native host not installed. Register cifra-host and reopen to retry.";
+    case "hello_failed":
+      return "Windows Hello verification failed. Use your master password or reopen to retry.";
+    case "hello_unavailable":
+      return "Windows Hello is not enabled or unavailable for this vault. Use your master password.";
     default:
       return FAILURE_MESSAGE;
   }
 }
 
-async function lookup(resume) {
+async function lookup(resume, useHello = false) {
   form.hidden = true;
-  statusLine.textContent = "Opening local vault...";
+  statusLine.textContent = useHello ? "Waiting for Windows Hello..." : "Opening local vault...";
   const keep = resume || document.querySelector("#keep").checked;
   const send = async msg => {
     try {
@@ -330,7 +337,12 @@ async function lookup(resume) {
       });
     }
     if (keep) {
-      const result = send({type:resume ? "lookup" : "open", origin:originUrl,password:field.value});
+      const msg = resume
+        ? {type:"lookup", origin:originUrl, password:field.value}
+        : useHello
+          ? {type:"open", origin:originUrl, hello:true}
+          : {type:"open", origin:originUrl, password:field.value};
+      const result = send(msg);
       field.value = "";
       await receive(await result);
     } else {
@@ -342,7 +354,7 @@ async function lookup(resume) {
         }
       });
       port.onMessage.addListener(receive);
-      port.postMessage({origin:originUrl, password:field.value});
+      port.postMessage(useHello ? {origin:originUrl, hello:true} : {origin:originUrl, password:field.value});
     }
   } catch { finish("Native host unavailable."); }
   finally { field.value = ""; }
