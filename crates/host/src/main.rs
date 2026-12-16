@@ -51,20 +51,49 @@ fn send(w: &mut impl Write, value: impl Serialize) -> Option<()> {
     w.flush().ok()
 }
 
+fn send_error(w: &mut impl Write, code: &str) {
+    let _ = send(w, serde_json::json!({ "error": code }));
+}
+
 fn session(path: &std::path::Path, r: &mut impl Read, w: &mut impl Write) -> Option<()> {
     let req: Request = read(r)?;
-    let mut site = origin(&req.origin)?;
-    if site != req.origin {
+    let Some(mut site) = origin(&req.origin).filter(|s| s == &req.origin) else {
+        send_error(w, "invalid_origin");
         return None;
-    }
+    };
     let started = std::time::Instant::now();
     let keep = req.keep;
-    let modified = path.metadata().ok()?.modified().ok()?;
-    let unlocked = store::open(path, &req.password).ok()?;
+    let modified = match path.metadata().and_then(|m| m.modified()) {
+        Ok(m) => m,
+        Err(_) => {
+            send_error(w, "vault_not_found");
+            return None;
+        }
+    };
+    let unlocked = match store::open(path, &req.password) {
+        Ok(u) => u,
+        Err(cifra_core::error::Error::VaultNotFound(_)) => {
+            send_error(w, "vault_not_found");
+            return None;
+        }
+        Err(cifra_core::error::Error::Io(e)) if e.kind() == io::ErrorKind::NotFound => {
+            send_error(w, "vault_not_found");
+            return None;
+        }
+        Err(_) => {
+            send_error(w, "bad_password");
+            return None;
+        }
+    };
     drop(req);
-    let valid = || {
-        started.elapsed().as_secs() < (if keep { 300 } else { 60 })
-            && path.metadata().and_then(|m| m.modified()).ok() == Some(modified)
+    let check_valid = || -> Result<(), &'static str> {
+        if started.elapsed().as_secs() >= (if keep { 300 } else { 60 }) {
+            return Err("session_expired");
+        }
+        if path.metadata().and_then(|m| m.modified()).ok() != Some(modified) {
+            return Err("vault_changed");
+        }
+        Ok(())
     };
     #[derive(Deserialize)]
     #[serde(untagged)]
@@ -74,7 +103,8 @@ fn session(path: &std::path::Path, r: &mut impl Read, w: &mut impl Write) -> Opt
         Change { change: usize },
     }
     loop {
-        if !valid() {
+        if let Err(code) = check_valid() {
+            send_error(w, code);
             return None;
         }
         let matches: Vec<_> = unlocked
@@ -100,7 +130,8 @@ fn session(path: &std::path::Path, r: &mut impl Read, w: &mut impl Write) -> Opt
         let mut action: Action = read(r)?;
         if let Action::Pick(index) | Action::Change { change: index } = action {
             let selected = matches.get(index)?;
-            if !valid() {
+            if let Err(code) = check_valid() {
+                send_error(w, code);
                 return None;
             }
             if matches!(action, Action::Change { .. }) {
@@ -116,7 +147,11 @@ fn session(path: &std::path::Path, r: &mut impl Read, w: &mut impl Write) -> Opt
         let Action::Lookup(next) = action else {
             return None;
         };
-        if !keep || origin(&next).as_deref() != Some(&next) {
+        if !keep {
+            return None;
+        }
+        if origin(&next).as_deref() != Some(&next) {
+            send_error(w, "invalid_origin");
             return None;
         }
         site = next;
@@ -228,6 +263,7 @@ fn main() {
     }
     let path = cifra_core::config::resolve_vault_path(None);
     if !path.is_absolute() {
+        send_error(&mut io::stdout().lock(), "vault_not_found");
         return;
     }
     session(&path, &mut io::stdin().lock(), &mut io::stdout().lock());
@@ -342,5 +378,47 @@ mod tests {
             }
             assert!(data.is_empty());
         }
+    }
+
+    #[test]
+    fn structured_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("missing.vault");
+        let mut input = vec![];
+        send(
+            &mut input,
+            serde_json::json!({"origin":"https://example.test","password":"wrong"}),
+        )
+        .unwrap();
+        let mut output = vec![];
+        assert!(session(&missing, &mut input.as_slice(), &mut output).is_none());
+        let err: serde_json::Value = read(&mut output.as_slice()).unwrap();
+        assert_eq!(err["error"], "vault_not_found");
+
+        let path = dir.path().join("real.vault");
+        let key = cifra_core::generate::password(24, true);
+        store::init(&path, &key).unwrap();
+
+        let mut input = vec![];
+        send(
+            &mut input,
+            serde_json::json!({"origin":"https://example.test","password":"wrong"}),
+        )
+        .unwrap();
+        let mut output = vec![];
+        assert!(session(&path, &mut input.as_slice(), &mut output).is_none());
+        let err: serde_json::Value = read(&mut output.as_slice()).unwrap();
+        assert_eq!(err["error"], "bad_password");
+
+        let mut input = vec![];
+        send(
+            &mut input,
+            serde_json::json!({"origin":"http://example.test","password":key}),
+        )
+        .unwrap();
+        let mut output = vec![];
+        assert!(session(&path, &mut input.as_slice(), &mut output).is_none());
+        let err: serde_json::Value = read(&mut output.as_slice()).unwrap();
+        assert_eq!(err["error"], "invalid_origin");
     }
 }

@@ -104,3 +104,20 @@ test("submit only runs after explicit call and guards captcha and 2fa",()=>{
   assert.ok(c.context.clearChangeForm(site));
   assert.ok(c.fields.every(el=>!el.value));
 });
+
+test("popup error messages distinguish host error codes",()=>{
+  const context = {};
+  vm.runInNewContext(code.slice(code.indexOf("const FAILURE_MESSAGE"),code.indexOf("async function lookup")),context);
+  const badPw = context.errorMessage("bad_password");
+  const missing = context.errorMessage("vault_not_found");
+  const expired = context.errorMessage("session_expired");
+  const changed = context.errorMessage("vault_changed");
+  const noHost = context.errorMessage("host_not_found");
+  assert.match(badPw, /Wrong master password/);
+  assert.match(badPw, /Check the host/);
+  assert.match(missing, /Vault not found/);
+  assert.match(expired, /Session expired/);
+  assert.match(changed, /Vault changed/);
+  assert.match(noHost, /Native host not installed/);
+  assert.equal(new Set([badPw, missing, expired, changed, noHost]).size, 5);
+});

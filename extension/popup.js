@@ -161,19 +161,42 @@ form.onsubmit = event => {
   lookup(false);
 };
 
+const FAILURE_MESSAGE = "Check the host, vault path and master password. Reopen to retry.";
+function errorMessage(code) {
+  switch (code) {
+    case "bad_password":
+      return "Wrong master password. Check the host or password and reopen to retry.";
+    case "vault_not_found":
+      return "Vault not found. Check your vault path and reopen to retry.";
+    case "session_expired":
+      return "Session expired. Reopen Cifra to unlock again.";
+    case "vault_changed":
+      return "Vault changed on disk. Reopen Cifra to unlock again.";
+    case "invalid_origin":
+      return "Unsupported page origin.";
+    case "host_not_found":
+      return "Native host not installed. Register cifra-host and reopen to retry.";
+    default:
+      return FAILURE_MESSAGE;
+  }
+}
+
 async function lookup(resume) {
   form.hidden = true;
   statusLine.textContent = "Opening local vault...";
   const keep = resume || document.querySelector("#keep").checked;
-  const failure = "Check the host, vault path and master password. Reopen to retry.";
   const send = async msg => {
     try {
       const response = await chrome.runtime.sendMessage(msg);
+      if (response?.error) {
+        finish(errorMessage(response.error));
+        return null;
+      }
       if (!response?.data || response.until <= Date.now()) throw Error();
       showLock(response.until);
       return response.data;
     } catch {
-      finish(failure);
+      finish(FAILURE_MESSAGE);
       return null;
     }
   };
@@ -182,6 +205,11 @@ async function lookup(resume) {
     timer = setTimeout(() => finish("Selection expired. Reopen Cifra."), 60000);
     async function receive(data) {
       if (!data) return;
+      if (!Array.isArray(data) && data.error) {
+        received = true;
+        finish(errorMessage(data.error));
+        return;
+      }
       if (selected) {
         received = true;
         clearTimeout(timer);
@@ -231,8 +259,10 @@ async function lookup(resume) {
     } else {
       port = chrome.runtime.connectNative("dev.cifra.host");
       port.onDisconnect.addListener(() => {
-        void chrome.runtime.lastError;
-        if (!received && port) finish(failure);
+        const message = chrome.runtime.lastError?.message || "";
+        if (!received && port) {
+          finish(/not found/i.test(message) ? errorMessage("host_not_found") : FAILURE_MESSAGE);
+        }
       });
       port.onMessage.addListener(receive);
       port.postMessage({origin:originUrl, password:field.value});
