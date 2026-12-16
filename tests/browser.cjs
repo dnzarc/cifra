@@ -114,7 +114,7 @@ async function run(){
     const open=async password=>{
       await popup.goto(worker.url().replace('worker.js','popup.html'));
       await popup.locator('input[type=password]').fill(password);
-      await popup.locator('form button').click();
+      await popup.locator('form button:not([type="button"])').click();
     };
     step='wrong key rejected';
     await open(random());
