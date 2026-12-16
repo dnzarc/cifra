@@ -114,3 +114,55 @@ test('structured host error frame forwards code and locks session', () => {
   listen({ type: 'status' }, { documentId: 'first', url: runtime.getURL('popup.html') }, r => status = r);
   assert.equal(status.until, 0);
 });
+
+test('inline-pick requires armed origin/documentId and save forwards to host', () => {
+  let listen, receive, posted = [];
+  const runtime = {
+    onMessage: { addListener: f => listen = f },
+    getURL: file => 'chrome-extension://fixture/' + file,
+    connectNative: () => ({
+      onDisconnect: { addListener() {} },
+      onMessage: { addListener: f => receive = f },
+      disconnect() {},
+      postMessage(msg) {
+        posted.push(msg);
+        if (msg && msg.save) receive({ saved: 'created' });
+        else if (typeof msg === 'number') receive(['alice', 'pw']);
+        else receive([]);
+      }
+    })
+  };
+  vm.runInNewContext(fs.readFileSync('extension/session.js', 'utf8'), {
+    chrome: { runtime }, URL, Date: { now: () => 1000 }, setTimeout() {}, clearTimeout() {}
+  });
+  const callPopup = (msg, documentId = 'pop1') => {
+    let result;
+    listen(msg, { documentId, url: runtime.getURL('popup.html') }, r => result = r);
+    return result;
+  };
+  const callTab = (msg, documentId = 'tab-doc', url = 'https://login.test/signin') => {
+    let result;
+    listen(msg, { documentId, url, tab: { id: 1 } }, r => result = r);
+    return result;
+  };
+
+  assert.equal(callPopup({ type: 'open', origin: 'https://login.test', password: 'pw' }).until, 301000);
+  // Unarmed inline-pick is rejected
+  assert.equal(callTab({ type: 'inline-pick', index: 0, origin: 'https://login.test' }).error, true);
+
+  // Arm inline for tab-doc + https://login.test
+  assert.equal(callPopup({ type: 'inline', origin: 'https://login.test', documentId: 'tab-doc' }).until, 301000);
+  // Wrong origin or wrong documentId is rejected
+  assert.equal(callTab({ type: 'inline-pick', index: 0, origin: 'https://other.test' }).error, true);
+  assert.equal(callTab({ type: 'inline-pick', index: 0, origin: 'https://login.test' }, 'other-doc').error, true);
+
+  // Valid inline-pick succeeds and consumes the armed state
+  const picked = callTab({ type: 'inline-pick', index: 0, origin: 'https://login.test' });
+  assert.deepEqual(picked.data, ['alice', 'pw']);
+  assert.equal(callTab({ type: 'inline-pick', index: 0, origin: 'https://login.test' }).error, true);
+
+  // Save forwards payload to host
+  const saved = callPopup({ type: 'save', save: { title: 'Login', username: 'alice', password: 'new' } });
+  assert.deepEqual(structuredClone(saved.data), { saved: 'created' });
+  assert.deepEqual(structuredClone(posted.at(-1)), { save: { title: 'Login', username: 'alice', password: 'new' } });
+});

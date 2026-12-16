@@ -26,6 +26,34 @@ function scheduleHeartbeat(current) {
 }
 
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  if (msg.type === "inline-pick") {
+    if (!session || Date.now() >= session.until) {
+      if (session) lock("session_expired");
+      reply({error:"session_expired"});
+      return;
+    }
+    let senderOrigin;
+    try { senderOrigin = new URL(sender.url).origin; } catch {}
+    if (
+      !session.inline ||
+      !sender.tab ||
+      !sender.documentId ||
+      sender.documentId !== session.inline.documentId ||
+      senderOrigin !== session.inline.origin ||
+      msg.origin !== session.inline.origin ||
+      session.reply
+    ) {
+      reply({error:true});
+      return;
+    }
+    session.inline = null;
+    session.owner = null;
+    session.reply = reply;
+    try {
+      session.port.postMessage(msg.index);
+    } catch { lock(); }
+    return true;
+  }
   if (sender.url !== chrome.runtime.getURL("popup.html") || !sender.documentId) return;
   if (session && Date.now() >= session.until) lock("session_expired");
   if (msg.type === "lock") lock();
@@ -34,6 +62,15 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     return;
   }
   if (session?.reply) { reply({error:true}); return; }
+  if (msg.type === "inline") {
+    if (!session || session.owner !== sender.documentId || typeof msg.origin !== "string" || !msg.documentId) {
+      reply({error:true});
+      return;
+    }
+    session.inline = {origin:msg.origin, documentId:msg.documentId};
+    reply({until:session.until});
+    return;
+  }
   if (msg.type === "open") {
     lock();
     const port = chrome.runtime.connectNative("dev.cifra.host");
@@ -57,7 +94,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       respond({data, until:current.until});
     });
   }
-  if (!session || !["open","lookup","pick"].includes(msg.type)) {
+  if (!session || !["open","lookup","pick","save"].includes(msg.type)) {
     reply({error:true});
     return;
   }
@@ -65,12 +102,19 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     reply({error:true});
     return;
   }
+  if (msg.type === "save" && (!msg.save || typeof msg.save.password !== "string" || !msg.save.password)) {
+    reply({error:true});
+    return;
+  }
+  if (msg.type === "open" || msg.type === "lookup") session.inline = null;
   session.owner = msg.type === "pick" ? null : sender.documentId;
   session.reply = reply;
   try {
     session.port.postMessage(msg.type === "open"
       ? {origin:msg.origin, password:msg.password, keep:true}
-      : msg.type === "lookup" ? msg.origin : msg.index);
+      : msg.type === "lookup" ? msg.origin
+      : msg.type === "save" ? {save:msg.save}
+      : msg.index);
   } catch { lock(); }
   return true;
 });

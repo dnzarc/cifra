@@ -8,7 +8,15 @@
 <label><input type="checkbox" id="keep"> Keep unlocked for 5 minutes</label>
 <button>Find logins</button></form>
 <button id="lock" hidden>Lock now</button>
+<div id="save-prompt" hidden>
+  <p id="save-prompt-text"></p>
+  <div class="save-actions">
+    <button type="button" id="save-login">Save</button>
+    <button type="button" id="dismiss-save">Dismiss</button>
+  </div>
+</div>
 <div id="choices"></div>
+<button type="button" id="inline-picker" hidden>Inline picker</button>
 <p role="status"></p>
 <div id="actions" hidden>
   <button type="button" id="submit-change">Submit now</button>

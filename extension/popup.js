@@ -5,15 +5,26 @@ const statusLine = document.querySelector("[role=status]");
 const actions = document.querySelector("#actions");
 const submitChangeButton = document.querySelector("#submit-change");
 const cancelChangeButton = document.querySelector("#cancel-change");
+const inlinePickerButton = document.querySelector("#inline-picker");
+const savePrompt = document.querySelector("#save-prompt");
+const savePromptText = document.querySelector("#save-prompt-text");
+const saveLoginButton = document.querySelector("#save-login");
+const dismissSaveButton = document.querySelector("#dismiss-save");
 let target, originUrl, port, timer;
 let filledChange = false;
+let currentLabels = [];
+let pendingSave = null;
 
 function finish(message) {
   clearTimeout(timer);
   port?.disconnect();
   port = null;
   filledChange = false;
+  currentLabels = [];
+  pendingSave = null;
   actions.hidden = true;
+  inlinePickerButton.hidden = true;
+  savePrompt.hidden = true;
   choices.replaceChildren();
   field.value = "";
   form.hidden = true;
@@ -131,6 +142,48 @@ function submitChangeForm(site) {
   return "submitted";
 }
 
+// Runs in the top document (read-only) to detect a user-typed password on an HTTPS login form.
+function inspectLoginForm(site) {
+  if (window !== window.top || location.protocol !== "https:" || location.origin !== site) return null;
+  const visible = el => !el.disabled && !el.readOnly && el.getClientRects().length &&
+    getComputedStyle(el).visibility === "visible";
+  const passwords = [...document.querySelectorAll('input[type=password]')].filter(visible);
+  const [pass] = passwords;
+  if (passwords.length !== 1 || !pass.form || pass.autocomplete.includes("new-password")) return null;
+  const form = pass.form;
+  if (new URL(form.action).origin !== site || form.method !== "post" ||
+      form.querySelector("[formaction],[formmethod]")) return null;
+  if (!pass.value) return null;
+  const users = [...form.querySelectorAll("input")].filter(el =>
+    el.form === form && ["email","text"].includes(el.type) && visible(el));
+  if (users.length > 1) return null;
+  const username = users.length ? users[0].value.trim() : "";
+  return {
+    title: (document.title || "").trim() || location.hostname,
+    host: location.hostname,
+    username,
+    password: pass.value
+  };
+}
+
+function classifyLoginCapture(captured, labels) {
+  if (!captured || !captured.password) return null;
+  const match = (labels || []).find(([, user]) =>
+    typeof user === "string" && user.toLowerCase() === (captured.username || "").toLowerCase()
+  );
+  if (match) {
+    const displayUser = match[1] || captured.username;
+    return {
+      mode: "update",
+      message: "Update password for " + (displayUser || captured.host) + "?"
+    };
+  }
+  return {
+    mode: "create",
+    message: "Save new login for " + captured.host + "?"
+  };
+}
+
 function stopSession() {
   clearTimeout(timer);
   port?.disconnect();
@@ -213,6 +266,9 @@ async function lookup(resume) {
       if (selected) {
         received = true;
         clearTimeout(timer);
+        inlinePickerButton.hidden = true;
+        savePrompt.hidden = true;
+        pendingSave = null;
         try {
           const [result] = await chrome.scripting.executeScript({target, func:changing ? changeForm : fill, args:[originUrl,...data]});
           if (changing) {
@@ -228,7 +284,27 @@ async function lookup(resume) {
         } catch { finish("Page changed. Reopen Cifra."); }
         return;
       }
-      if (!data.length) return finish("No matching logins.");
+      currentLabels = data;
+      if (keep) {
+        try {
+          const [inspected] = await chrome.scripting.executeScript({target, func:inspectLoginForm, args:[originUrl]});
+          const captured = inspected?.result;
+          const classified = classifyLoginCapture(captured, data);
+          if (classified) {
+            pendingSave = {title:captured.title, username:captured.username, password:captured.password};
+            savePromptText.textContent = classified.message;
+            savePrompt.hidden = false;
+          }
+        } catch {}
+      }
+      if (!data.length) {
+        if (pendingSave) {
+          clearTimeout(timer);
+          statusLine.textContent = "No matching logins.";
+          return;
+        }
+        return finish("No matching logins.");
+      }
       statusLine.textContent = "Choose a login to fill.";
       if (data.some(row => row[2])) {
         try {
@@ -237,6 +313,7 @@ async function lookup(resume) {
         } catch { return finish("Page changed. Reopen Cifra."); }
         if (changing) statusLine.textContent = "Choose the signed-in account. Cifra fills the current and prepared passwords.";
       }
+      inlinePickerButton.hidden = !keep || changing;
       data.forEach(([title, user, pending], index) => {
         if (changing && !pending) return;
         const button = document.createElement("button");
@@ -300,6 +377,60 @@ cancelChangeButton.onclick = async () => {
     } catch {}
   }
   finish("Canceled. The form was cleared; nothing was submitted. Your change is still pending.");
+};
+
+inlinePickerButton.onclick = async () => {
+  if (!target || !originUrl || !currentLabels.length) return;
+  try {
+    const auth = await chrome.runtime.sendMessage({
+      type: "inline",
+      origin: originUrl,
+      documentId: target.documentIds[0]
+    });
+    if (!auth || auth.error) {
+      finish(errorMessage(auth?.error));
+      return;
+    }
+    await chrome.scripting.executeScript({ target, files: ["inline.js"] });
+    const [mounted] = await chrome.scripting.executeScript({
+      target,
+      func: (site, labels) => globalThis.__cifraInline?.(site, labels) ?? false,
+      args: [originUrl, currentLabels]
+    });
+    statusLine.textContent = mounted?.result
+      ? "Inline picker attached to the password field."
+      : "No supported login form found.";
+  } catch {
+    finish("Page changed. Reopen Cifra.");
+  }
+};
+
+saveLoginButton.onclick = async () => {
+  if (!pendingSave) return;
+  const payload = pendingSave;
+  pendingSave = null;
+  savePrompt.hidden = true;
+  statusLine.textContent = "Saving\u2026";
+  try {
+    const response = await chrome.runtime.sendMessage({ type: "save", save: payload });
+    if (response?.error) {
+      finish(errorMessage(response.error));
+      return;
+    }
+    if (response?.data?.saved && response.until > Date.now()) {
+      showLock(response.until);
+      finish(response.data.saved === "updated" ? "Password updated." : "Login saved.");
+      return;
+    }
+    finish(FAILURE_MESSAGE);
+  } catch {
+    finish(FAILURE_MESSAGE);
+  }
+};
+
+dismissSaveButton.onclick = () => {
+  pendingSave = null;
+  savePrompt.hidden = true;
 };
 
 start().catch(() => finish("Open a regular HTTPS page to use Cifra."));

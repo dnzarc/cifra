@@ -121,3 +121,134 @@ test("popup error messages distinguish host error codes",()=>{
   assert.match(noHost, /Native host not installed/);
   assert.equal(new Set([badPw, missing, expired, changed, noHost]).size, 5);
 });
+
+function inlineFixture() {
+  const f = fixture();
+  const events = { user: [], pass: [] };
+  f.user.dispatchEvent = e => events.user.push(e.type);
+  f.pass.dispatchEvent = e => events.pass.push(e.type);
+  f.pass.getBoundingClientRect = () => ({ top: 100, left: 40, width: 200, height: 32, right: 240, bottom: 132 });
+  const bodyChildren = [];
+  const makeEl = tag => {
+    const el = {
+      tagName: tag.toUpperCase(),
+      children: [],
+      attributes: {},
+      style: {},
+      hidden: false,
+      textContent: "",
+      innerHTML: "",
+      className: "",
+      type: "",
+      removed: false,
+      setAttribute(k, v) { this.attributes[k] = v; },
+      append(...nodes) { this.children.push(...nodes); },
+      remove() {
+        this.removed = true;
+        const idx = bodyChildren.indexOf(this);
+        if (idx >= 0) bodyChildren.splice(idx, 1);
+      },
+      attachShadow({ mode }) {
+        el.shadowMode = mode;
+        const root = {
+          children: [],
+          append(...nodes) { this.children.push(...nodes); }
+        };
+        el._shadow = root;
+        return root;
+      }
+    };
+    return el;
+  };
+  f.context.document.createElement = makeEl;
+  f.context.document.body = {
+    children: bodyChildren,
+    append(...nodes) { bodyChildren.push(...nodes); }
+  };
+  f.context.document.addEventListener = () => {};
+  f.context.document.removeEventListener = () => {};
+  const inlineCode = require("node:fs").readFileSync("extension/inline.js", "utf8");
+  vm.runInNewContext(inlineCode, f.context);
+  return { ...f, events, bodyChildren };
+}
+
+test("inline picker attaches shadow-DOM icon, shows dropdown, fills on click, and cleans up", async () => {
+  const f = inlineFixture();
+  let pickedIndex = null;
+  const mounted = f.context.__cifraInline(
+    site,
+    [["Example", "alice"], ["Backup", "bob"]],
+    async index => {
+      pickedIndex = index;
+      return { data: ["bob", "s3cr3t"] };
+    }
+  );
+  assert.equal(mounted, true);
+  assert.equal(f.bodyChildren.length, 1);
+  const host = f.bodyChildren[0];
+  assert.equal(host.shadowMode, "closed");
+  const wrap = host._shadow.children[1];
+  const [trigger, menu] = wrap.children;
+  assert.equal(menu.hidden, true);
+  trigger.onclick({ preventDefault() {}, stopPropagation() {} });
+  assert.equal(menu.hidden, false);
+  assert.equal(menu.children.length, 2);
+  assert.equal(menu.children[1].textContent, "Backup \u00b7 bob");
+
+  await menu.children[1].onclick({ preventDefault() {}, stopPropagation() {} });
+  assert.equal(pickedIndex, 1);
+  assert.equal(f.user.value, "bob");
+  assert.equal(f.pass.value, "s3cr3t");
+  assert.deepEqual(f.events.user, ["input", "change"]);
+  assert.deepEqual(f.events.pass, ["input", "change"]);
+  assert.equal(host.removed, true);
+  assert.equal(f.bodyChildren.length, 0);
+});
+
+test("inline picker rejects invalid form or empty labels", () => {
+  for (const alter of [
+    f => f.form.action = "https://other.test",
+    f => f.form.method = "get",
+    f => f.context.window.top = {},
+    f => f.pass.autocomplete = "new-password",
+    f => f.context.document.querySelectorAll = () => [f.pass, f.pass]
+  ]) {
+    const f = inlineFixture();
+    alter(f);
+    assert.equal(f.context.__cifraInline(site, [["Example", "alice"]]), false);
+    assert.equal(f.bodyChildren.length, 0);
+  }
+  const empty = inlineFixture();
+  assert.equal(empty.context.__cifraInline(site, []), false);
+});
+
+test("login capture inspection and new vs update classification", () => {
+  const f = fixture();
+  f.context.document.title = "Sign in to Example";
+  assert.equal(f.context.inspectLoginForm(site), null);
+
+  f.user.value = "  alice  ";
+  f.pass.value = "typed-secret";
+  const captured = structuredClone(f.context.inspectLoginForm(site));
+  assert.deepEqual(captured, {
+    title: "Sign in to Example",
+    host: "example.test",
+    username: "alice",
+    password: "typed-secret"
+  });
+
+  const createPrompt = structuredClone(f.context.classifyLoginCapture(captured, [["Other", "bob"]]));
+  assert.deepEqual(createPrompt, {
+    mode: "create",
+    message: "Save new login for example.test?"
+  });
+
+  const updatePrompt = structuredClone(f.context.classifyLoginCapture(captured, [["Example", "Alice"]]));
+  assert.deepEqual(updatePrompt, {
+    mode: "update",
+    message: "Update password for Alice?"
+  });
+
+  f.form.method = "get";
+  assert.equal(f.context.inspectLoginForm(site), null);
+});

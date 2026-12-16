@@ -63,14 +63,14 @@ fn session(path: &std::path::Path, r: &mut impl Read, w: &mut impl Write) -> Opt
     };
     let started = std::time::Instant::now();
     let keep = req.keep;
-    let modified = match path.metadata().and_then(|m| m.modified()) {
+    let mut modified = match path.metadata().and_then(|m| m.modified()) {
         Ok(m) => m,
         Err(_) => {
             send_error(w, "vault_not_found");
             return None;
         }
     };
-    let unlocked = match store::open(path, &req.password) {
+    let mut unlocked = match store::open(path, &req.password) {
         Ok(u) => u,
         Err(cifra_core::error::Error::VaultNotFound(_)) => {
             send_error(w, "vault_not_found");
@@ -86,7 +86,7 @@ fn session(path: &std::path::Path, r: &mut impl Read, w: &mut impl Write) -> Opt
         }
     };
     drop(req);
-    let check_valid = || -> Result<(), &'static str> {
+    let check_valid = |modified: std::time::SystemTime| -> Result<(), &'static str> {
         if started.elapsed().as_secs() >= (if keep { 300 } else { 60 }) {
             return Err("session_expired");
         }
@@ -96,26 +96,42 @@ fn session(path: &std::path::Path, r: &mut impl Read, w: &mut impl Write) -> Opt
         Ok(())
     };
     #[derive(Deserialize)]
-    #[serde(untagged)]
+    #[serde(deny_unknown_fields)]
+    struct SavePayload {
+        title: String,
+        username: String,
+        password: String,
+    }
+    impl Drop for SavePayload {
+        fn drop(&mut self) {
+            self.password.zeroize();
+        }
+    }
+    #[derive(Deserialize)]
+    #[serde(untagged, deny_unknown_fields)]
     enum Action {
         Lookup(String),
         Pick(usize),
         Change { change: usize },
+        Save { save: SavePayload },
     }
     loop {
-        if let Err(code) = check_valid() {
+        if let Err(code) = check_valid(modified) {
             send_error(w, code);
             return None;
         }
-        let matches: Vec<_> = unlocked
+        let match_indices: Vec<usize> = unlocked
             .vault
             .items
             .iter()
-            .filter(|i| origin(&i.url).as_ref() == Some(&site))
+            .enumerate()
+            .filter(|(_, i)| origin(&i.url).as_ref() == Some(&site))
+            .map(|(idx, _)| idx)
             .collect();
-        let labels: Vec<_> = matches
+        let labels: Vec<_> = match_indices
             .iter()
-            .map(|i| {
+            .map(|&idx| {
+                let i = &unlocked.vault.items[idx];
                 if i.pending_password().is_some() {
                     serde_json::json!([i.title, i.username, true])
                 } else {
@@ -124,28 +140,74 @@ fn session(path: &std::path::Path, r: &mut impl Read, w: &mut impl Write) -> Opt
             })
             .collect();
         send(w, labels)?;
-        if matches.is_empty() && !keep {
+        if match_indices.is_empty() && !keep {
             return Some(());
         }
         let mut action: Action = read(r)?;
-        if let Action::Pick(index) | Action::Change { change: index } = action {
-            let selected = matches.get(index)?;
-            if let Err(code) = check_valid() {
-                send_error(w, code);
-                return None;
+        let next = loop {
+            match action {
+                Action::Lookup(next) => break next,
+                Action::Pick(index) | Action::Change { change: index } => {
+                    let &item_idx = match_indices.get(index)?;
+                    let selected = unlocked.vault.items.get(item_idx)?;
+                    if let Err(code) = check_valid(modified) {
+                        send_error(w, code);
+                        return None;
+                    }
+                    if matches!(action, Action::Change { .. }) {
+                        send(w, (&selected.password, selected.pending_password()?))?;
+                    } else {
+                        send(w, (&selected.username, &selected.password))?;
+                    }
+                    if !keep {
+                        return Some(());
+                    }
+                    action = read(r)?;
+                }
+                Action::Save { mut save } => {
+                    if let Err(code) = check_valid(modified) {
+                        send_error(w, code);
+                        return None;
+                    }
+                    if save.password.is_empty() {
+                        send_error(w, "invalid_password");
+                        return None;
+                    }
+                    let status = if let Some(existing) =
+                        unlocked.vault.items.iter_mut().find(|i| {
+                            origin(&i.url).as_ref() == Some(&site)
+                                && i.username.eq_ignore_ascii_case(&save.username)
+                        }) {
+                        existing.set_password(std::mem::take(&mut save.password));
+                        "updated"
+                    } else {
+                        unlocked.vault.items.push(cifra_core::model::Item::new(
+                            std::mem::take(&mut save.title),
+                            std::mem::take(&mut save.username),
+                            std::mem::take(&mut save.password),
+                            site.clone(),
+                            "",
+                        ));
+                        "created"
+                    };
+                    if unlocked.save(path).is_err() {
+                        send_error(w, "save_failed");
+                        return None;
+                    }
+                    modified = match path.metadata().and_then(|m| m.modified()) {
+                        Ok(m) => m,
+                        Err(_) => {
+                            send_error(w, "vault_not_found");
+                            return None;
+                        }
+                    };
+                    send(w, serde_json::json!({ "saved": status }))?;
+                    if !keep {
+                        return Some(());
+                    }
+                    action = read(r)?;
+                }
             }
-            if matches!(action, Action::Change { .. }) {
-                send(w, (&selected.password, selected.pending_password()?))?;
-            } else {
-                send(w, (&selected.username, &selected.password))?;
-            }
-            if !keep {
-                return Some(());
-            }
-            action = read(r)?;
-        }
-        let Action::Lookup(next) = action else {
-            return None;
         };
         if !keep {
             return None;
@@ -420,5 +482,67 @@ mod tests {
         assert!(session(&path, &mut input.as_slice(), &mut output).is_none());
         let err: serde_json::Value = read(&mut output.as_slice()).unwrap();
         assert_eq!(err["error"], "invalid_origin");
+    }
+
+    #[test]
+    fn save_creates_and_updates_with_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("save.vault");
+        let key = cifra_core::generate::password(24, true);
+        store::init(&path, &key).unwrap();
+
+        let pw1 = cifra_core::generate::password(24, true);
+        let pw2 = cifra_core::generate::password(24, true);
+
+        let mut input = vec![];
+        send(
+            &mut input,
+            serde_json::json!({"origin":"https://a.test","password":key,"keep":true}),
+        )
+        .unwrap();
+        send(
+            &mut input,
+            serde_json::json!({"save":{"title":"A Site","username":"Alice","password":pw1}}),
+        )
+        .unwrap();
+        // Lookup same site after save to verify mtime was refreshed and session stays valid
+        send(&mut input, "https://a.test").unwrap();
+        // Update existing item with case-insensitive username match
+        send(
+            &mut input,
+            serde_json::json!({"save":{"title":"Ignored","username":"alice","password":pw2}}),
+        )
+        .unwrap();
+        // Empty password is rejected
+        send(
+            &mut input,
+            serde_json::json!({"save":{"title":"A Site","username":"alice","password":""}}),
+        )
+        .unwrap();
+
+        let mut output = vec![];
+        session(&path, &mut input.as_slice(), &mut output);
+        let mut data = output.as_slice();
+        assert_eq!(read::<Vec<(String, String)>>(&mut data).unwrap(), vec![]);
+        let created: serde_json::Value = read(&mut data).unwrap();
+        assert_eq!(created, serde_json::json!({"saved": "created"}));
+        let listed: Vec<(String, String)> = read(&mut data).unwrap();
+        assert_eq!(listed, vec![("A Site".into(), "Alice".into())]);
+        let updated: serde_json::Value = read(&mut data).unwrap();
+        assert_eq!(updated, serde_json::json!({"saved": "updated"}));
+        let err: serde_json::Value = read(&mut data).unwrap();
+        assert_eq!(err["error"], "invalid_password");
+        assert!(data.is_empty());
+
+        let mut reopened = store::open(&path, &key).unwrap();
+        assert_eq!(reopened.vault.items.len(), 1);
+        let item = &mut reopened.vault.items[0];
+        assert_eq!(item.title, "A Site");
+        assert_eq!(item.username, "Alice");
+        assert_eq!(item.password, pw2);
+        assert_eq!(item.url, "https://a.test");
+        assert_eq!(item.history_dates().len(), 1);
+        item.restore_password(0).unwrap();
+        assert_eq!(item.password, pw1);
     }
 }
