@@ -26,7 +26,12 @@
     breachChecking: false,
     mode: "unlock",
     vaultExists: false,
-    deleteArmed: false
+    deleteArmed: false,
+    helloStatus: { supported: false, enabled: false },
+    cardRevealed: false,
+    revealedCard: null,
+    totpTimer: null,
+    totpCode: null
   };
 
   // ---------- Theme & Localization ----------
@@ -105,7 +110,37 @@
       favorite_action: "Add to favorites",
       unfavorite_action: "Remove from favorites",
       favorite_label: "Favorite",
-      empty_favorites: "No favorite entries."
+      empty_favorites: "No favorite entries.",
+      unlock_hello: "Unlock with Windows Hello",
+      hello_btn: "Windows Hello",
+      hello_enabled_btn: "Hello: On",
+      hello_modal_title: "Enable Windows Hello",
+      hello_modal_hint: "Enter your master password to bind Windows Hello unlock to this device.",
+      hello_enable_submit: "Enable",
+      hello_enabled_toast: "Windows Hello enabled",
+      hello_disabled_toast: "Windows Hello disabled",
+      filter_all: "All",
+      filter_notes: "Notes",
+      filter_cards: "Cards",
+      filter_review: "Review",
+      filter_pending: "Pending",
+      empty_notes: "No secure notes.",
+      empty_cards: "No payment cards.",
+      new_entry_title: "New entry",
+      new_entry_sub: "Add an item to your encrypted vault.",
+      entry_kind: "Type",
+      kind_login: "Login",
+      kind_note: "Note",
+      kind_card: "Card",
+      totp_label: "2FA code",
+      totp_secret_label: "2FA Secret (Base32)",
+      copy_btn: "Copy",
+      cardholder_label: "Cardholder",
+      card_number_label: "Card number",
+      card_exp_month_label: "Exp. month",
+      card_exp_year_label: "Exp. year",
+      card_expiry_label: "Expires",
+      card_cvv_label: "CVV"
     },
     tr: {
       theme_system: "Sistem",
@@ -180,7 +215,37 @@
       favorite_action: "Favorilere ekle",
       unfavorite_action: "Favorilerden \u00e7\u0131kar",
       favorite_label: "Favori",
-      empty_favorites: "Favori kay\u0131t yok."
+      empty_favorites: "Favori kay\u0131t yok.",
+      unlock_hello: "Windows Hello ile a\u00e7",
+      hello_btn: "Windows Hello",
+      hello_enabled_btn: "Hello: A\u00e7\u0131k",
+      hello_modal_title: "Windows Hello'yu etkinle\u015ftir",
+      hello_modal_hint: "Bu cihazda Windows Hello ile kilit a\u00e7may\u0131 ba\u011flamak i\u00e7in ana parolan\u0131z\u0131 girin.",
+      hello_enable_submit: "Etkinle\u015ftir",
+      hello_enabled_toast: "Windows Hello etkinle\u015ftirildi",
+      hello_disabled_toast: "Windows Hello devre d\u0131\u015f\u0131 b\u0131rak\u0131ld\u0131",
+      filter_all: "T\u00fcm\u00fc",
+      filter_notes: "Notlar",
+      filter_cards: "Kartlar",
+      filter_review: "\u0130ncele",
+      filter_pending: "Bekleyen",
+      empty_notes: "G\u00fcvenli not yok.",
+      empty_cards: "\u00d6deme kart\u0131 yok.",
+      new_entry_title: "Yeni kay\u0131t",
+      new_entry_sub: "\u015eifreli kasan\u0131za yeni bir \u00f6\u011fe ekleyin.",
+      entry_kind: "T\u00fcr",
+      kind_login: "Giri\u015f",
+      kind_note: "Not",
+      kind_card: "Kart",
+      totp_label: "2FA kodu",
+      totp_secret_label: "2FA Gizli Anahtar\u0131 (Base32)",
+      copy_btn: "Kopyala",
+      cardholder_label: "Kart sahibi",
+      card_number_label: "Kart numaras\u0131",
+      card_exp_month_label: "Son kul. ay",
+      card_exp_year_label: "Son kul. y\u0131l",
+      card_expiry_label: "Son kullanma",
+      card_cvv_label: "CVV"
     }
   };
 
@@ -224,6 +289,7 @@
     if (state.audit) renderAudit();
     if (!$("app").hidden) {
       renderList();
+      updateHelloUi();
       var favItem = currentItem();
       if (favItem) {
         $("btn-favorite").title = t(favItem.favorite ? "unfavorite_action" : "favorite_action");
@@ -255,13 +321,20 @@
   // ---------- Demo mode (opened outside Tauri, e.g. in a browser for UI work) ----------
 
   var mockMasterPassword = "demo";
+  var mockHelloEnabled = true;
   var mockItems = [
-    { id: "11111111-1111-4111-8111-111111111111", short_id: "11111111", title: "GitHub", username: "deniz", url: "https://github.com", note: "Personal account", password: "hunter2" },
-    { id: "22222222-2222-4222-8222-222222222222", short_id: "22222222", title: "Google", username: "deniz@gmail.com", url: "https://accounts.google.com", note: "", password: "Shared-strong-password-2026" },
-    { id: "33333333-3333-4333-8333-333333333333", short_id: "33333333", title: "Trendyol", username: "deniz@example.com", url: "https://www.trendyol.com", note: "Shopping", password: "123456" },
-    { id: "44444444-4444-4444-8444-444444444444", short_id: "44444444", title: "Discord", username: "deniz", url: "https://discord.com", note: "", password: "Shared-strong-password-2026" },
-    { id: "55555555-5555-4555-8555-555555555555", short_id: "55555555", title: "Amazon", username: "deniz@example.com", url: "https://www.amazon.com.tr", note: "Prime account", password: "aB3!qZ9#kLm2@xY7" }
+    { id: "11111111-1111-4111-8111-111111111111", short_id: "11111111", kind: "login", title: "GitHub", username: "deniz", url: "https://github.com", note: "Personal account", password: "hunter2", totp_secret: "JBSWY3DPEHPK3PXP" },
+    { id: "22222222-2222-4222-8222-222222222222", short_id: "22222222", kind: "login", title: "Google", username: "deniz@gmail.com", url: "https://accounts.google.com", note: "", password: "Shared-strong-password-2026" },
+    { id: "33333333-3333-4333-8333-333333333333", short_id: "33333333", kind: "login", title: "Trendyol", username: "deniz@example.com", url: "https://www.trendyol.com", note: "Shopping", password: "123456" },
+    { id: "44444444-4444-4444-8444-444444444444", short_id: "44444444", kind: "login", title: "Discord", username: "deniz", url: "https://discord.com", note: "", password: "Shared-strong-password-2026" },
+    { id: "55555555-5555-4555-8555-555555555555", short_id: "55555555", kind: "login", title: "Amazon", username: "deniz@example.com", url: "https://www.amazon.com.tr", note: "Prime account", password: "aB3!qZ9#kLm2@xY7" }
   ];
+
+  function mockMaskCard(number) {
+    var digits = String(number || "").replace(/\D/g, "");
+    if (digits.length >= 4) return "\u2022\u2022\u2022\u2022 \u2022\u2022\u2022\u2022 \u2022\u2022\u2022\u2022 " + digits.slice(-4);
+    return "\u2022\u2022\u2022\u2022";
+  }
 
   function mockView(item) {
     var change_page = null;
@@ -271,7 +344,27 @@
     } catch {}
     if (item.url === "https://github.com") change_page = {kind:"security",url:"https://github.com/settings/security"};
     if (item.url === "https://accounts.google.com") change_page = {kind:"password",url:"https://myaccount.google.com/signinoptions/password"};
-    return { change_page:change_page, pending: !!item.pending, favorite: !!item.favorite, history_dates: (item.history || []).map(v => v.date), id: item.id, short_id: item.short_id, title: item.title, username: item.username, url: item.url, note: item.note };
+    return {
+      change_page: change_page,
+      pending: !!item.pending,
+      favorite: !!item.favorite,
+      has_totp: Boolean(item.totp_secret && item.totp_secret.trim()),
+      kind: item.kind || "login",
+      card: item.card ? {
+        cardholder: item.card.cardholder || "",
+        masked_number: mockMaskCard(item.card.number),
+        exp_month: item.card.exp_month || "",
+        exp_year: item.card.exp_year || "",
+        has_cvv: Boolean(item.card.cvv && item.card.cvv.trim())
+      } : null,
+      history_dates: (item.history || []).map(v => v.date),
+      id: item.id,
+      short_id: item.short_id,
+      title: item.title,
+      username: item.username || "",
+      url: item.url || "",
+      note: item.note || ""
+    };
   }
 
   async function mockInvoke(cmd, args) {
@@ -279,6 +372,22 @@
     await new Promise(function (resolve) { setTimeout(resolve, 50); });
 
     if (cmd === "desktop_activity") return true;
+    if (cmd === "hello_status") {
+      return { supported: true, enabled: mockHelloEnabled };
+    }
+    if (cmd === "enable_hello") {
+      if (args.password !== mockMasterPassword) throw new Error("wrong master password or corrupted vault");
+      mockHelloEnabled = true;
+      return { supported: true, enabled: true };
+    }
+    if (cmd === "disable_hello") {
+      mockHelloEnabled = false;
+      return { supported: true, enabled: false };
+    }
+    if (cmd === "unlock_with_hello") {
+      if (!mockHelloEnabled) throw new Error("Windows Hello is not enabled for this vault");
+      return { path: args.vaultPath || "C:\\Vaults\\Personal.vault", exists: true, unlocked: true };
+    }
     if (cmd === "vault_info") {
       return { path: "C:\\Vaults\\Personal.vault", exists: true, unlocked: false };
     }
@@ -320,7 +429,31 @@
     if (cmd === "reveal") {
       var found = mockItems.find(function (item) { return item.id === args.id; });
       if (!found) throw new Error("no item matching '" + args.id + "'");
-      return found.password;
+      return found.password || "";
+    }
+    if (cmd === "reveal_card") {
+      var cardItem = mockItems.find(function (item) { return item.id === args.id; });
+      if (!cardItem || !cardItem.card) throw new Error("entry is not a payment card");
+      return {
+        cardholder: cardItem.card.cardholder || "",
+        number: cardItem.card.number || "",
+        exp_month: cardItem.card.exp_month || "",
+        exp_year: cardItem.card.exp_year || "",
+        cvv: cardItem.card.cvv || ""
+      };
+    }
+    if (cmd === "get_totp") {
+      var totpItem = mockItems.find(function (item) { return item.id === args.id; });
+      if (!totpItem || !totpItem.totp_secret) throw new Error("no TOTP secret configured");
+      var nowSec = Math.floor(Date.now() / 1000);
+      var step = Math.floor(nowSec / 30);
+      var remaining = 30 - (nowSec % 30);
+      var hash = step * 2654435761;
+      for (var ti = 0; ti < totpItem.totp_secret.length; ti++) {
+        hash = ((hash * 31) + totpItem.totp_secret.charCodeAt(ti)) >>> 0;
+      }
+      var code = String(hash % 1000000).padStart(6, "0");
+      return { code: code, remaining: remaining };
     }
     if (cmd === "open_change_page") {
       toast("Demo only. No website opened.");
@@ -341,18 +474,30 @@
     if (cmd === "add_item") {
       var trimmedTitle = String(args.title || "").trim();
       if (!trimmedTitle) throw new Error("title cannot be empty");
-      if (!args.password) throw new Error("password cannot be empty");
+      var kind = args.kind || "login";
+      if (kind === "login" && !args.password) throw new Error("password cannot be empty");
+      if (kind === "card" && (!args.card || !String(args.card.number || "").trim())) throw new Error("card number cannot be empty");
       var newId = (typeof crypto !== "undefined" && crypto.randomUUID)
         ? crypto.randomUUID()
         : (Date.now().toString(16) + "-0000-4000-8000-" + Math.random().toString(16).slice(2, 14).padEnd(12, "0")).slice(0, 36);
+      var totpSecret = args.totpSecret || args.totp_secret || null;
       var created = {
         id: newId,
         short_id: newId.slice(0, 8),
+        kind: kind,
         title: trimmedTitle,
-        username: String(args.username || "").trim(),
-        url: String(args.url || "").trim(),
+        username: kind === "login" ? String(args.username || "").trim() : "",
+        url: kind === "login" ? String(args.url || "").trim() : "",
         note: String(args.note || ""),
-        password: String(args.password),
+        password: kind === "login" ? String(args.password || "") : "",
+        totp_secret: kind === "login" && totpSecret ? String(totpSecret).trim() : null,
+        card: kind === "card" ? {
+          cardholder: String(args.card.cardholder || "").trim(),
+          number: String(args.card.number || "").trim(),
+          exp_month: String(args.card.exp_month || "").trim(),
+          exp_year: String(args.card.exp_year || "").trim(),
+          cvv: String(args.card.cvv || "").trim()
+        } : null,
         favorite: false
       };
       mockItems.push(created);
@@ -361,10 +506,24 @@
     if (cmd === "update_item" || cmd === "restore_password") {
       var target = mockItems.find(function (item) { return item.id === args.id; });
       if (!target) throw new Error("no item matching '" + args.id + "'");
+      if (args.kind) target.kind = args.kind;
       if (args.title !== undefined && args.title !== null) target.title = args.title;
       if (args.username !== undefined && args.username !== null) target.username = args.username;
       if (args.url !== undefined && args.url !== null) target.url = args.url;
       if (args.note !== undefined && args.note !== null) target.note = args.note;
+      var nextTotp = args.totpSecret !== undefined ? args.totpSecret : args.totp_secret;
+      if (nextTotp !== undefined && nextTotp !== null) {
+        target.totp_secret = String(nextTotp).trim() || null;
+      }
+      if (args.card) {
+        target.card = {
+          cardholder: String(args.card.cardholder || "").trim(),
+          number: String(args.card.number || "").trim(),
+          exp_month: String(args.card.exp_month || "").trim(),
+          exp_year: String(args.card.exp_year || "").trim(),
+          cvv: String(args.card.cvv || "").trim()
+        };
+      }
       target.history = target.history || [];
       if (cmd === "restore_password") {
         if (!target.history[args.index]) throw new Error("Unknown password version");
@@ -409,6 +568,7 @@
       var distinctSet = new Set();
       var recent = [];
       mockItems.forEach(function (item) {
+        if (item.kind && item.kind !== "login") return;
         distinctSet.add(item.password);
         if (item.password.length < 12) weak.push({ id: item.short_id, title: item.title, reason: "short" });
         if (!groups[item.password]) groups[item.password] = [];
@@ -493,6 +653,26 @@
     el.hidden = false;
   }
 
+  function updateHelloUi() {
+    var hs = state.helloStatus || { supported: false, enabled: false };
+    $("hello-unlock-btn").hidden = !(hs.enabled && state.mode === "unlock");
+    var toggle = $("hello-toggle-btn");
+    toggle.hidden = !hs.supported;
+    toggle.textContent = hs.enabled ? t("hello_enabled_btn") : t("hello_btn");
+    toggle.classList.toggle("active", !!hs.enabled);
+    toggle.setAttribute("aria-pressed", hs.enabled ? "true" : "false");
+  }
+
+  async function refreshHelloStatus() {
+    try {
+      var path = $("app").hidden ? ($("vault-path").value.trim() || null) : null;
+      state.helloStatus = await invoke("hello_status", { path: path });
+    } catch {
+      state.helloStatus = { supported: false, enabled: false };
+    }
+    updateHelloUi();
+  }
+
   function resetLockScreen() {
     $("lock-title").textContent = t("lock_welcome");
     document.querySelector(".intro").textContent = t("lock_intro");
@@ -505,6 +685,7 @@
     $("master-password").value = "";
     $("confirm-password").value = "";
     $("lock-error").hidden = true;
+    updateHelloUi();
   }
 
   on("create-vault-btn", "click", function () {
@@ -516,10 +697,14 @@
     $("unlock-btn").textContent = t("create_vault");
     $("password-label").textContent = t("new_master_password");
     $("master-password").placeholder = t("new_pw_placeholder");
+    updateHelloUi();
     $("master-password").focus();
   });
 
-  on("vault-path", "change", refreshLockBackupButton);
+  on("vault-path", "change", function () {
+    refreshLockBackupButton();
+    refreshHelloStatus();
+  });
   on("theme-select", "change", function () { applyTheme(this.value); });
   on("lock-theme-select", "change", function () { applyTheme(this.value); });
   on("lang-btn", "click", function () { applyLang(currentLang === "en" ? "tr" : "en"); });
@@ -549,6 +734,79 @@
       refreshLockBackupButton();
     } catch (error) {
       toast("Could not open file dialog: " + messageOf(error));
+    }
+  });
+
+  on("hello-unlock-btn", "click", async function () {
+    $("lock-error").hidden = true;
+    var path = $("vault-path").value.trim();
+    var button = $("hello-unlock-btn");
+    button.disabled = true;
+    try {
+      var info = await invoke("unlock_with_hello", {
+        vaultPath: path || null,
+        idleMinutes: Number(idleChoice.value)
+      });
+      if (info && info.path) { showVaultName(info.path); }
+      if (info) state.vaultExists = !!info.exists;
+      await enterApp();
+    } catch (error) {
+      showLockError(messageOf(error));
+    } finally {
+      button.disabled = false;
+    }
+  });
+
+  on("hello-toggle-btn", "click", async function () {
+    if (state.helloStatus && state.helloStatus.enabled) {
+      var btn = $("hello-toggle-btn");
+      btn.disabled = true;
+      try {
+        state.helloStatus = await invoke("disable_hello");
+        updateHelloUi();
+        toast(t("hello_disabled_toast"));
+      } catch (error) {
+        toast(messageOf(error));
+      } finally {
+        btn.disabled = false;
+      }
+      return;
+    }
+    $("hello-form").reset();
+    $("hello-error").hidden = true;
+    $("hello-modal").hidden = false;
+    $("hello-password").focus();
+  });
+
+  on("hello-cancel", "click", function () {
+    $("hello-modal").hidden = true;
+    $("hello-form").reset();
+    $("hello-error").hidden = true;
+  });
+
+  on("hello-form", "submit", async function (event) {
+    event.preventDefault();
+    $("hello-error").hidden = true;
+    var password = $("hello-password").value;
+    if (!password) {
+      $("hello-error").textContent = "Enter your master password.";
+      $("hello-error").hidden = false;
+      $("hello-password").focus();
+      return;
+    }
+    var btn = $("hello-submit");
+    btn.disabled = true;
+    try {
+      state.helloStatus = await invoke("enable_hello", { password: password });
+      $("hello-modal").hidden = true;
+      $("hello-form").reset();
+      updateHelloUi();
+      toast(t("hello_enabled_toast"));
+    } catch (error) {
+      $("hello-error").textContent = messageOf(error);
+      $("hello-error").hidden = false;
+    } finally {
+      btn.disabled = false;
     }
   });
 
@@ -631,7 +889,7 @@
     state.selectedId = null;
     $("search").value = "";
     setFilter("all");
-    await refreshAll();
+    await Promise.all([refreshAll(), refreshHelloStatus()]);
     if (state.items.length) selectItem(state.items[0].id);
     else renderDetail();
   }
@@ -812,8 +1070,11 @@
     $("cp-error").hidden = true;
     $("new-entry-panel").hidden = true;
     $("master-pw-modal").hidden = true;
+    $("hello-modal").hidden = true;
     $("backup-modal").hidden = true;
     $("export-modal").hidden = true;
+    $("hello-form").reset();
+    $("hello-error").hidden = true;
     $("search").value = "";
     for (const id of ["detail-title","detail-url","detail-username","detail-note","audit-risk-queue","audit-weak-list","audit-reused-list","audit-recent-list","change-target","history-version"]) {
       $(id).replaceChildren();
@@ -826,6 +1087,10 @@
     state.breaches = null;
     state.revealed = false;
     state.revealedPassword = null;
+    state.cardRevealed = false;
+    state.revealedCard = null;
+    stopTotpTimer();
+    state.totpCode = null;
     state.editing = false;
     state.creating = false;
     state.generated = null;
@@ -841,6 +1106,7 @@
     $("audit-breach-list").innerHTML = "";
     resetLockScreen();
     refreshLockBackupButton();
+    refreshHelloStatus();
     try {
       await locking;
       $("unlock-btn").disabled = false;
@@ -896,9 +1162,17 @@
       $("cp-error").hidden = true;
       return;
     }
-    if (e.key === "Escape" && state.revealed) {
+    if (e.key === "Escape" && !$("hello-modal").hidden) {
+      $("hello-modal").hidden = true;
+      $("hello-form").reset();
+      $("hello-error").hidden = true;
+      return;
+    }
+    if (e.key === "Escape" && (state.revealed || state.cardRevealed)) {
       state.revealed = false;
       state.revealedPassword = null;
+      state.cardRevealed = false;
+      state.revealedCard = null;
       renderDetail();
     }
   });
@@ -976,14 +1250,19 @@
       for (const row of group.items) review.add(row.id);
     }
     $("favorites-count").textContent = state.items.filter(item => item.favorite).length;
+    $("notes-count").textContent = state.items.filter(item => item.kind === "note").length;
+    $("cards-count").textContent = state.items.filter(item => item.kind === "card").length;
     $("review-count").textContent = review.size;
     $("pending-count").textContent = state.items.filter(item => item.pending).length;
     var filtered = state.items.filter(function (item) {
       if (filter === "favorites" && !item.favorite) return false;
+      if (filter === "notes" && item.kind !== "note") return false;
+      if (filter === "cards" && item.kind !== "card") return false;
       if (filter === "pending" && !item.pending) return false;
       if (filter === "review" && !review.has(item.short_id)) return false;
       if (!query) return true;
-      return (item.title + " " + item.username + " " + item.url).toLowerCase().indexOf(query) !== -1;
+      var cardHolder = item.card ? item.card.cardholder : "";
+      return (item.title + " " + item.username + " " + item.url + " " + cardHolder).toLowerCase().indexOf(query) !== -1;
     });
 
     if ($("sort-logins").getAttribute("aria-pressed") === "true") {
@@ -999,6 +1278,8 @@
       empty.className = "item-empty";
       empty.textContent = !state.items.length ? "This vault is empty." : query ? "No matching logins." :
         filter === "favorites" ? t("empty_favorites") :
+        filter === "notes" ? t("empty_notes") :
+        filter === "cards" ? t("empty_cards") :
         filter === "pending" ? "No pending password changes." : "No weak or reused passwords.";
       list.appendChild(empty);
       return;
@@ -1029,9 +1310,20 @@
         title.appendChild(star);
       }
 
+      if (item.kind === "note" || item.kind === "card") {
+        var kbadge = document.createElement("span");
+        kbadge.className = "kind-badge";
+        kbadge.textContent = t(item.kind === "note" ? "kind_note" : "kind_card");
+        title.appendChild(kbadge);
+      }
+
       var sub = document.createElement("span");
       sub.className = "item-sub";
-      sub.textContent = item.username || item.url || "\u2014";
+      sub.textContent = item.kind === "card"
+        ? ((item.card && item.card.masked_number) || t("kind_card"))
+        : item.kind === "note"
+          ? ((item.note || "").slice(0, 48) || t("kind_note"))
+          : (item.username || item.url || "\u2014");
 
       const initial = document.createElement("span");
       initial.className = "initial";
@@ -1060,6 +1352,10 @@
     state.selectedId = id;
     state.revealed = false;
     state.revealedPassword = null;
+    state.cardRevealed = false;
+    state.revealedCard = null;
+    stopTotpTimer();
+    state.totpCode = null;
     state.editing = false;
     state.creating = false;
     state.generated = null;
@@ -1071,6 +1367,32 @@
   }
 
   // ---------- Detail pane ----------
+
+  function stopTotpTimer() {
+    if (state.totpTimer) {
+      clearInterval(state.totpTimer);
+      state.totpTimer = null;
+    }
+  }
+
+  function formatTotpCode(code) {
+    var s = String(code || "");
+    return s.length === 6 ? (s.slice(0, 3) + " " + s.slice(3)) : s;
+  }
+
+  async function refreshTotp(item) {
+    if (!item || !item.has_totp || $("app").hidden || state.creating) return;
+    try {
+      var res = await invoke("get_totp", { id: item.id });
+      if (state.selectedId !== item.id || $("app").hidden) return;
+      state.totpCode = res.code;
+      $("detail-totp-code").textContent = formatTotpCode(res.code);
+      $("detail-totp-remaining").textContent = res.remaining + "s";
+    } catch {
+      $("detail-totp-code").textContent = "------";
+      $("detail-totp-remaining").textContent = "";
+    }
+  }
 
   function resetRestore() {
     $("btn-restore").textContent = "Restore";
@@ -1114,6 +1436,7 @@
     $("history-version").replaceChildren();
     $("new-entry-panel").hidden = !state.creating;
     if (state.creating) {
+      stopTotpTimer();
       $("detail-empty").hidden = true;
       $("detail-body").hidden = true;
       return;
@@ -1122,15 +1445,21 @@
     $("detail-empty").hidden = !!item;
     $("detail-body").hidden = !item;
     if (!item) {
+      stopTotpTimer();
       $("edit-form").hidden = true;
       $("btn-edit").hidden = false;
       return;
     }
 
+    var kind = item.kind || "login";
+    var isLogin = kind === "login";
+    var isNote = kind === "note";
+    var isCard = kind === "card";
+
     $("edit-form").hidden = !state.editing;
     $("btn-edit").hidden = state.editing || item.pending;
     $("btn-delete").hidden = !!item.pending;
-    var page = item.change_page;
+    var page = isLogin ? item.change_page : null;
     $("open-change").hidden = !page;
     $("open-change").textContent = page && ({
       password:"Open password settings", security:"Open account security",
@@ -1146,7 +1475,8 @@
     $("btn-delete").textContent = state.deleteArmed ? "Confirm delete" : "Delete";
 
     var dates = item.history_dates || [];
-    $("history").hidden = !dates.length || state.editing || item.pending;
+    $("history").hidden = !isLogin || !dates.length || state.editing || item.pending;
+    $("rotate-card").hidden = !isLogin;
     dates.forEach(function (date, index) {
       var label = (index + 1) + ". " + new Date(date * 1000).toLocaleString();
       $("history-version").add(new Option(label, String(index)));
@@ -1161,8 +1491,10 @@
     $("detail-title").textContent = item.title;
     $("detail-url").title = item.url || "";
     $("detail-url").textContent = item.url || "";
-    $("detail-url").hidden = !item.url;
+    $("detail-url").hidden = !isLogin || !item.url;
 
+    $("detail-username-wrap").hidden = !isLogin;
+    $("detail-password-wrap").hidden = !isLogin;
     $("detail-username").textContent = item.username || "\u2014";
     $("btn-copy-username").disabled = !item.username;
 
@@ -1177,8 +1509,45 @@
       $("btn-reveal").textContent = "Show";
     }
 
-    $("detail-note-wrap").hidden = !item.note;
-    $("detail-note").textContent = item.note || "";
+    stopTotpTimer();
+    $("detail-totp-wrap").hidden = !(isLogin && item.has_totp);
+    if (isLogin && item.has_totp) {
+      refreshTotp(item);
+      state.totpTimer = setInterval(function () { refreshTotp(item); }, 1000);
+    }
+
+    $("detail-card-wrap").hidden = !isCard;
+    if (isCard && item.card) {
+      var c = item.card;
+      var rc = state.cardRevealed ? state.revealedCard : null;
+      $("detail-cardholder").textContent = (rc ? rc.cardholder : c.cardholder) || "\u2014";
+      var numEl = $("detail-card-number");
+      if (rc) {
+        numEl.textContent = rc.number;
+        numEl.classList.remove("masked");
+        $("btn-reveal-card").textContent = "Hide";
+      } else {
+        numEl.textContent = c.masked_number || "\u2022\u2022\u2022\u2022";
+        numEl.classList.add("masked");
+        $("btn-reveal-card").textContent = "Show";
+      }
+      var expMonth = (rc ? rc.exp_month : c.exp_month) || "";
+      var expYear = (rc ? rc.exp_year : c.exp_year) || "";
+      $("detail-card-expiry").textContent = (expMonth || expYear) ? (expMonth + "/" + expYear) : "\u2014";
+      var cvvEl = $("detail-card-cvv");
+      if (rc) {
+        cvvEl.textContent = rc.cvv || "\u2014";
+        cvvEl.classList.remove("masked");
+      } else {
+        cvvEl.textContent = c.has_cvv ? "\u2022\u2022\u2022" : "\u2014";
+        cvvEl.classList.add("masked");
+      }
+      $("btn-copy-card-cvv").disabled = !c.has_cvv;
+    }
+
+    $("detail-note-wrap").hidden = !item.note && !isNote;
+    $("detail-note").textContent = item.note || (isNote ? "\u2014" : "");
+    $("btn-copy-note").hidden = !isNote || !item.note;
   }
 
   on("btn-reveal", "click", async function () {
@@ -1221,7 +1590,78 @@
     }
   });
 
+  on("btn-copy-totp", "click", async function () {
+    if (!state.totpCode) return;
+    try {
+      await invoke("copy_text", { text: state.totpCode, clearAfter: 20 });
+      toast("2FA code copied \u2014 clipboard clears in 20s");
+    } catch (error) {
+      toast("Clipboard error: " + messageOf(error));
+    }
+  });
+
+  on("btn-reveal-card", "click", async function () {
+    if (state.cardRevealed) {
+      state.cardRevealed = false;
+      state.revealedCard = null;
+      renderDetail();
+      return;
+    }
+    var item = currentItem();
+    if (!item) return;
+    try {
+      state.revealedCard = await invoke("reveal_card", { id: item.id });
+      state.cardRevealed = true;
+      renderDetail();
+    } catch (error) {
+      toast("Could not reveal card: " + messageOf(error));
+    }
+  });
+
+  on("btn-copy-card-number", "click", async function () {
+    var item = currentItem();
+    if (!item) return;
+    try {
+      var card = state.revealedCard || await invoke("reveal_card", { id: item.id });
+      await invoke("copy_text", { text: card.number, clearAfter: 20 });
+      toast("Card number copied \u2014 clipboard clears in 20s");
+    } catch (error) {
+      toast("Clipboard error: " + messageOf(error));
+    }
+  });
+
+  on("btn-copy-card-cvv", "click", async function () {
+    var item = currentItem();
+    if (!item) return;
+    try {
+      var card = state.revealedCard || await invoke("reveal_card", { id: item.id });
+      await invoke("copy_text", { text: card.cvv, clearAfter: 20 });
+      toast("CVV copied \u2014 clipboard clears in 20s");
+    } catch (error) {
+      toast("Clipboard error: " + messageOf(error));
+    }
+  });
+
+  on("btn-copy-note", "click", async function () {
+    var item = currentItem();
+    if (!item || !item.note) return;
+    try {
+      await invoke("copy_text", { text: item.note, clearAfter: 20 });
+      toast("Note copied");
+    } catch (error) {
+      toast("Clipboard error: " + messageOf(error));
+    }
+  });
+
   // ---------- New entry & Master password ----------
+
+  function syncNewFormKind() {
+    var kind = $("new-kind").value || "login";
+    document.querySelectorAll(".new-login-field").forEach(function (el) { el.hidden = kind !== "login"; });
+    document.querySelectorAll(".new-card-field").forEach(function (el) { el.hidden = kind !== "card"; });
+  }
+
+  on("new-kind", "change", syncNewFormKind);
 
   on("new-entry-btn", "click", function () {
     switchTab("vault");
@@ -1230,6 +1670,8 @@
     state.revealed = false;
     state.revealedPassword = null;
     $("new-form").reset();
+    $("new-kind").value = "login";
+    syncNewFormKind();
     $("new-error").hidden = true;
     renderDetail();
     $("new-title").focus();
@@ -1238,6 +1680,7 @@
   on("new-cancel", "click", function () {
     state.creating = false;
     $("new-form").reset();
+    syncNewFormKind();
     $("new-error").hidden = true;
     renderDetail();
   });
@@ -1245,10 +1688,12 @@
   on("new-form", "submit", async function (event) {
     event.preventDefault();
     $("new-error").hidden = true;
+    var kind = $("new-kind").value || "login";
     var title = $("new-title").value.trim();
     var username = $("new-username").value.trim();
     var password = $("new-password").value;
     var url = $("new-url").value.trim();
+    var totpSecret = $("new-totp").value.trim();
     var note = $("new-note").value;
     if (!title) {
       $("new-error").textContent = "Enter a title.";
@@ -1256,24 +1701,45 @@
       $("new-title").focus();
       return;
     }
-    if (!password) {
+    var payload = {
+      kind: kind,
+      title: title,
+      username: username,
+      password: kind === "login" ? password : null,
+      url: url,
+      note: note,
+      totpSecret: kind === "login" && totpSecret ? totpSecret : null,
+      card: null
+    };
+    if (kind === "login" && !password) {
       $("new-error").textContent = "Enter a password.";
       $("new-error").hidden = false;
       $("new-password").focus();
       return;
     }
+    if (kind === "card") {
+      var cardNumber = $("new-card-number").value.trim();
+      if (!cardNumber) {
+        $("new-error").textContent = "Enter a card number.";
+        $("new-error").hidden = false;
+        $("new-card-number").focus();
+        return;
+      }
+      payload.card = {
+        cardholder: $("new-cardholder").value.trim(),
+        number: cardNumber,
+        exp_month: $("new-card-exp-month").value.trim(),
+        exp_year: $("new-card-exp-year").value.trim(),
+        cvv: $("new-card-cvv").value.trim()
+      };
+    }
     var btn = $("new-submit");
     btn.disabled = true;
     try {
-      var created = await invoke("add_item", {
-        title: title,
-        username: username,
-        password: password,
-        url: url,
-        note: note
-      });
+      var created = await invoke("add_item", payload);
       state.creating = false;
       $("new-form").reset();
+      syncNewFormKind();
       state.items.push(created);
       selectItem(created.id);
       await refreshAudit();
@@ -1362,14 +1828,29 @@
 
   // ---------- Edit ----------
 
-  on("btn-edit", "click", function () {
+  on("btn-edit", "click", async function () {
     var item = currentItem();
     if (!item) return;
+    var kind = item.kind || "login";
+    document.querySelectorAll(".edit-login-field").forEach(function (el) { el.hidden = kind !== "login"; });
+    document.querySelectorAll(".edit-card-field").forEach(function (el) { el.hidden = kind !== "card"; });
     state.editing = true;
     $("edit-title").value = item.title;
-    $("edit-username").value = item.username;
-    $("edit-url").value = item.url;
-    $("edit-note").value = item.note;
+    $("edit-username").value = item.username || "";
+    $("edit-url").value = item.url || "";
+    $("edit-totp").value = "";
+    $("edit-totp").placeholder = item.has_totp ? "Leave blank to keep existing" : "Optional Base32 secret";
+    $("edit-note").value = item.note || "";
+    if (kind === "card") {
+      try {
+        var rc = state.revealedCard || await invoke("reveal_card", { id: item.id });
+        $("edit-cardholder").value = rc.cardholder || "";
+        $("edit-card-number").value = rc.number || "";
+        $("edit-card-exp-month").value = rc.exp_month || "";
+        $("edit-card-exp-year").value = rc.exp_year || "";
+        $("edit-card-cvv").value = rc.cvv || "";
+      } catch {}
+    }
     renderDetail();
     $("edit-title").focus();
   });
@@ -1383,16 +1864,33 @@
     event.preventDefault();
     var item = currentItem();
     if (!item) return;
+    var kind = item.kind || "login";
+    var payload = {
+      id: item.id,
+      title: $("edit-title").value.trim(),
+      username: kind === "login" ? $("edit-username").value.trim() : null,
+      url: kind === "login" ? $("edit-url").value.trim() : null,
+      note: $("edit-note").value
+    };
+    if (kind === "login") {
+      var totpVal = $("edit-totp").value.trim();
+      if (totpVal) payload.totpSecret = totpVal;
+    }
+    if (kind === "card") {
+      payload.card = {
+        cardholder: $("edit-cardholder").value.trim(),
+        number: $("edit-card-number").value.trim(),
+        exp_month: $("edit-card-exp-month").value.trim(),
+        exp_year: $("edit-card-exp-year").value.trim(),
+        cvv: $("edit-card-cvv").value.trim()
+      };
+    }
     try {
-      var updated = await invoke("update_item", {
-        id: item.id,
-        title: $("edit-title").value.trim(),
-        username: $("edit-username").value.trim(),
-        url: $("edit-url").value.trim(),
-        note: $("edit-note").value
-      });
+      var updated = await invoke("update_item", payload);
       replaceItem(updated);
       state.editing = false;
+      state.cardRevealed = false;
+      state.revealedCard = null;
       renderList();
       renderDetail();
       await refreshAudit();
@@ -1804,7 +2302,12 @@
     } catch (error) {
       // leave the path empty; the user can still type one
     }
-    await refreshLockBackupButton();
+    await Promise.all([refreshLockBackupButton(), refreshHelloStatus()]);
+    if (hasTauri && window.__TAURI__.event && window.__TAURI__.event.listen) {
+      window.__TAURI__.event.listen("cifra://lock", function () {
+        if (!$("app").hidden) $("lock-btn").click();
+      });
+    }
     $("master-password").focus();
   }
 

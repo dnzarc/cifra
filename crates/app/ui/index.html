@@ -56,6 +56,7 @@
 
         <p id="lock-error" class="form-error" role="alert" hidden></p>
         <button id="unlock-btn" class="btn primary block" type="submit" data-i18n="unlock_vault">Unlock vault</button>
+        <button id="hello-unlock-btn" class="btn ghost block" type="button" data-i18n="unlock_hello" hidden>Unlock with Windows Hello</button>
       </form>
 
       <div class="lock-links">
@@ -91,6 +92,7 @@
           <option value="dark" data-i18n="theme_dark">Dark</option>
         </select>
         <button id="lang-btn" class="btn small topbar-pill" type="button" aria-label="Language">EN</button>
+        <button id="hello-toggle-btn" class="btn small topbar-pill" type="button" hidden>Windows Hello</button>
         <button id="backup-restore-btn" class="btn small topbar-pill" type="button" data-i18n="backup_btn">Backup</button>
         <button id="change-master-btn" class="btn small" type="button" title="Change master password" data-i18n="password_btn">Password</button>
         <button id="lock-btn" class="btn ghost small" type="button" data-i18n="lock_vault">Lock vault</button>
@@ -112,10 +114,12 @@
             <button type="button" id="new-entry-btn" title="Add a new entry" data-i18n="new_entry">+ New</button>
           </div>
           <div class="filters" role="group" aria-label="Filter logins">
-            <button type="button" data-filter="all" aria-pressed="true">All</button>
+            <button type="button" data-filter="all" aria-pressed="true" data-i18n="filter_all">All</button>
             <button type="button" data-filter="favorites" aria-pressed="false"><span class="filter-label" data-i18n="filter_favorites">Favorites</span> <span id="favorites-count"></span></button>
-            <button type="button" data-filter="review" aria-pressed="false" title="Weak or reused passwords">Review <span id="review-count"></span></button>
-            <button type="button" data-filter="pending" aria-pressed="false">Pending <span id="pending-count"></span></button>
+            <button type="button" data-filter="notes" aria-pressed="false"><span class="filter-label" data-i18n="filter_notes">Notes</span> <span id="notes-count"></span></button>
+            <button type="button" data-filter="cards" aria-pressed="false"><span class="filter-label" data-i18n="filter_cards">Cards</span> <span id="cards-count"></span></button>
+            <button type="button" data-filter="review" aria-pressed="false" title="Weak or reused passwords"><span class="filter-label" data-i18n="filter_review">Review</span> <span id="review-count"></span></button>
+            <button type="button" data-filter="pending" aria-pressed="false"><span class="filter-label" data-i18n="filter_pending">Pending</span> <span id="pending-count"></span></button>
           </div>
           <ul id="item-list" class="item-list" role="listbox" aria-label="Vault entries"></ul>
         </aside>
@@ -129,16 +133,29 @@
           <div id="new-entry-panel" class="detail-body" hidden>
             <div class="detail-head">
               <div>
-                <h2>New entry</h2>
-                <p class="detail-url">Add a login to your encrypted vault.</p>
+                <h2 data-i18n="new_entry_title">New entry</h2>
+                <p class="detail-url" data-i18n="new_entry_sub">Add an item to your encrypted vault.</p>
               </div>
             </div>
             <form id="new-form" class="edit-form" novalidate>
               <div class="edit-grid">
+                <label class="field"><span data-i18n="entry_kind">Type</span>
+                  <select id="new-kind">
+                    <option value="login" data-i18n="kind_login">Login</option>
+                    <option value="note" data-i18n="kind_note">Note</option>
+                    <option value="card" data-i18n="kind_card">Card</option>
+                  </select>
+                </label>
                 <label class="field"><span>Title</span><input id="new-title" type="text" required placeholder="e.g. GitHub" /></label>
-                <label class="field"><span>Username</span><input id="new-username" type="text" placeholder="e.g. name@example.com" /></label>
-                <label class="field"><span>Password</span><input id="new-password" type="password" required placeholder="Enter or generate password" /></label>
-                <label class="field"><span>URL</span><input id="new-url" type="text" placeholder="https://example.com" /></label>
+                <label class="field new-login-field"><span>Username</span><input id="new-username" type="text" placeholder="e.g. name@example.com" /></label>
+                <label class="field new-login-field"><span>Password</span><input id="new-password" type="password" required placeholder="Enter or generate password" /></label>
+                <label class="field new-login-field"><span>URL</span><input id="new-url" type="text" placeholder="https://example.com" /></label>
+                <label class="field new-login-field"><span data-i18n="totp_secret_label">2FA Secret (Base32)</span><input id="new-totp" type="text" placeholder="Optional TOTP secret" autocomplete="off" /></label>
+                <label class="field new-card-field" hidden><span data-i18n="cardholder_label">Cardholder</span><input id="new-cardholder" type="text" placeholder="Name on card" /></label>
+                <label class="field new-card-field" hidden><span data-i18n="card_number_label">Card number</span><input id="new-card-number" type="text" placeholder="1234 5678 9012 3456" autocomplete="off" /></label>
+                <label class="field new-card-field" hidden><span data-i18n="card_exp_month_label">Exp. month</span><input id="new-card-exp-month" type="text" placeholder="MM" maxlength="2" /></label>
+                <label class="field new-card-field" hidden><span data-i18n="card_exp_year_label">Exp. year</span><input id="new-card-exp-year" type="text" placeholder="YYYY" maxlength="4" /></label>
+                <label class="field new-card-field" hidden><span data-i18n="card_cvv_label">CVV</span><input id="new-card-cvv" type="password" placeholder="123" maxlength="4" autocomplete="off" /></label>
                 <label class="field new-note-field"><span>Note</span><input id="new-note" type="text" placeholder="Optional note" /></label>
               </div>
               <p id="new-error" class="form-error" role="alert" hidden></p>
@@ -164,7 +181,7 @@
             </div>
 
             <div class="detail-grid">
-              <div class="kv">
+              <div class="kv" id="detail-username-wrap">
                 <span class="kv-label">Username</span>
                 <div class="kv-value-row">
                   <span id="detail-username" class="kv-value"></span>
@@ -172,7 +189,7 @@
                 </div>
               </div>
 
-              <div class="kv">
+              <div class="kv" id="detail-password-wrap">
                 <span class="kv-label">Password</span>
                 <div class="kv-value-row">
                   <span id="detail-password" class="password-value masked">&#8226;&#8226;&#8226;&#8226;&#8226;&#8226;&#8226;&#8226;&#8226;&#8226;&#8226;&#8226;</span>
@@ -184,18 +201,68 @@
                 <p class="hint">Cifra tries to clear copied passwords after 20 seconds.</p>
               </div>
 
+              <div class="kv" id="detail-totp-wrap" hidden>
+                <span class="kv-label" data-i18n="totp_label">2FA code</span>
+                <div class="kv-value-row">
+                  <div class="totp-display">
+                    <span id="detail-totp-code" class="password-value totp-code">000 000</span>
+                    <span id="detail-totp-remaining" class="hint totp-remaining">30s</span>
+                  </div>
+                  <button id="btn-copy-totp" class="btn icon accent" type="button" data-i18n="copy_btn">Copy</button>
+                </div>
+              </div>
+
+              <div id="detail-card-wrap" hidden>
+                <div class="kv">
+                  <span class="kv-label" data-i18n="cardholder_label">Cardholder</span>
+                  <span id="detail-cardholder" class="kv-value"></span>
+                </div>
+                <div class="kv">
+                  <span class="kv-label" data-i18n="card_number_label">Card number</span>
+                  <div class="kv-value-row">
+                    <span id="detail-card-number" class="password-value masked"></span>
+                    <div class="btn-row">
+                      <button id="btn-reveal-card" class="btn icon" type="button">Show</button>
+                      <button id="btn-copy-card-number" class="btn icon accent" type="button">Copy</button>
+                    </div>
+                  </div>
+                </div>
+                <div class="kv card-meta-row">
+                  <div>
+                    <span class="kv-label" data-i18n="card_expiry_label">Expires</span>
+                    <span id="detail-card-expiry" class="kv-value"></span>
+                  </div>
+                  <div>
+                    <span class="kv-label" data-i18n="card_cvv_label">CVV</span>
+                    <div class="kv-value-row">
+                      <span id="detail-card-cvv" class="password-value masked">&#8226;&#8226;&#8226;</span>
+                      <button id="btn-copy-card-cvv" class="btn icon" type="button">Copy</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
               <div class="kv" id="detail-note-wrap" hidden>
                 <span class="kv-label">Note</span>
-                <p id="detail-note" class="kv-value note-value"></p>
+                <div class="kv-value-row">
+                  <p id="detail-note" class="kv-value note-value"></p>
+                  <button id="btn-copy-note" class="btn icon" type="button" hidden>Copy</button>
+                </div>
               </div>
             </div>
 
             <form id="edit-form" class="edit-form" hidden>
               <div class="edit-grid">
                 <label class="field"><span>Title</span><input id="edit-title" type="text" /></label>
-                <label class="field"><span>Username</span><input id="edit-username" type="text" /></label>
-                <label class="field"><span>URL</span><input id="edit-url" type="text" /></label>
-                <label class="field"><span>Note</span><input id="edit-note" type="text" /></label>
+                <label class="field edit-login-field"><span>Username</span><input id="edit-username" type="text" /></label>
+                <label class="field edit-login-field"><span>URL</span><input id="edit-url" type="text" /></label>
+                <label class="field edit-login-field"><span data-i18n="totp_secret_label">2FA Secret (Base32)</span><input id="edit-totp" type="text" placeholder="Leave blank to keep existing" autocomplete="off" /></label>
+                <label class="field edit-card-field" hidden><span data-i18n="cardholder_label">Cardholder</span><input id="edit-cardholder" type="text" /></label>
+                <label class="field edit-card-field" hidden><span data-i18n="card_number_label">Card number</span><input id="edit-card-number" type="text" autocomplete="off" /></label>
+                <label class="field edit-card-field" hidden><span data-i18n="card_exp_month_label">Exp. month</span><input id="edit-card-exp-month" type="text" maxlength="2" /></label>
+                <label class="field edit-card-field" hidden><span data-i18n="card_exp_year_label">Exp. year</span><input id="edit-card-exp-year" type="text" maxlength="4" /></label>
+                <label class="field edit-card-field" hidden><span data-i18n="card_cvv_label">CVV</span><input id="edit-card-cvv" type="password" maxlength="4" autocomplete="off" /></label>
+                <label class="field new-note-field"><span>Note</span><input id="edit-note" type="text" /></label>
               </div>
               <div class="btn-row">
                 <button class="btn primary small" type="submit">Save changes</button>
@@ -212,7 +279,7 @@
               </div>
             </details>
 
-            <div class="rotate-card">
+            <div class="rotate-card" id="rotate-card">
               <div class="rotate-head">
                 <h3>Change password</h3>
                 <p class="hint">Open the site, or save a new password before you go.</p>
@@ -365,6 +432,24 @@
         <button id="export-confirm" class="btn primary small" type="button" data-i18n="export_confirm">Choose file &amp; export</button>
         <button id="export-cancel" class="btn ghost small" type="button" data-i18n="cancel">Cancel</button>
       </div>
+    </div>
+  </div>
+
+  <div id="hello-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="hello-modal-title" hidden>
+    <div class="modal-card">
+      <h2 id="hello-modal-title" data-i18n="hello_modal_title">Enable Windows Hello</h2>
+      <p class="hint" data-i18n="hello_modal_hint">Enter your master password to bind Windows Hello unlock to this device.</p>
+      <form id="hello-form" class="lock-form" novalidate>
+        <div class="field">
+          <label for="hello-password" data-i18n="master_password">Master password</label>
+          <input id="hello-password" type="password" autocomplete="current-password" placeholder="Enter your master password" />
+        </div>
+        <p id="hello-error" class="form-error" role="alert" hidden></p>
+        <div class="btn-row">
+          <button id="hello-submit" class="btn primary small" type="submit" data-i18n="hello_enable_submit">Enable</button>
+          <button id="hello-cancel" class="btn ghost small" type="button" data-i18n="cancel">Cancel</button>
+        </div>
+      </form>
     </div>
   </div>
 

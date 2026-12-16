@@ -196,8 +196,8 @@ h3,summary{font-size:17px;letter-spacing:-.3px;font-weight:650}
 .list-meta{flex-wrap:wrap;gap:6px;justify-content:flex-start;padding:14px 8px 9px;align-items:center}
 #sort-logins{margin-left:auto;font-size:12px;padding:4px 6px;font-weight:600;border-radius:6px}
 #sort-logins:hover,#sort-logins[aria-pressed=true]{background:var(--surface-selected)}
-.filters{display:flex;gap:2px;background:var(--filter-bg);margin:0 5px 8px;padding:3px;border-radius:10px}
-.filters button{flex:1 0 auto;color:var(--filter-fg);padding:6px 4px;font-size:12px;font-weight:600;border-radius:7px}
+.filters{display:flex;flex-wrap:wrap;gap:2px;background:var(--filter-bg);margin:0 5px 8px;padding:3px;border-radius:10px}
+.filters button{flex:1 0 auto;color:var(--filter-fg);padding:5px 6px;font-size:12px;font-weight:600;border-radius:7px}
 .filters button:hover{background:var(--fog)}
 .filters button[aria-pressed=true]{background:var(--surface);color:var(--ink);box-shadow:0 1px 3px #27142f17}
 .filters span{margin-left:3px;color:var(--muted);font-variant-numeric:tabular-nums}
@@ -236,3 +236,10 @@ h3,summary{font-size:17px;letter-spacing:-.3px;font-weight:650}
 .backup-val{font-size:13px;overflow-wrap:anywhere}
 .backup-confirm-row{font-weight:500;font-size:13px;align-items:flex-start}
 .warning-box{background:var(--warn-bg);border:1px solid var(--warn-border);color:var(--warn-fg);border-radius:11px;padding:12px 14px;font-size:13px;margin:12px 0 16px}
+#hello-unlock-btn{min-height:42px;font-size:14px}
+#hello-toggle-btn.active{background:var(--lilac);color:var(--ink);border-color:#cbb6ec}
+.totp-display{display:flex;align-items:baseline;gap:10px}
+.totp-code{font-size:18px;font-weight:700;letter-spacing:2px;font-variant-numeric:tabular-nums}
+.totp-remaining{font-variant-numeric:tabular-nums;min-width:28px}
+.card-meta-row{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.kind-badge{font-size:10px;font-weight:700;text-transform:uppercase;padding:1px 5px;border-radius:5px;margin-left:6px;background:var(--filter-bg);color:var(--filter-fg)}

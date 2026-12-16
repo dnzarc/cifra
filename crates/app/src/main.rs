@@ -2,19 +2,23 @@
 
 mod idle;
 mod navigation;
+#[cfg(windows)]
+mod tray;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use cifra_core::analyze;
 use cifra_core::breach;
 use cifra_core::config;
 use cifra_core::generate;
+use cifra_core::hello;
 use cifra_core::import;
-use cifra_core::model::Item;
+use cifra_core::model::{CardDetails, Item, ItemKind};
 use cifra_core::store::{self, Unlocked};
-use serde::Serialize;
+use cifra_core::totp;
+use serde::{Deserialize, Serialize};
 use tauri::State;
 
 struct AppState {
@@ -86,10 +90,56 @@ fn info_for(state: &AppState) -> VaultInfo {
 }
 
 #[derive(Serialize)]
+struct CardSummaryView {
+    cardholder: String,
+    masked_number: String,
+    exp_month: String,
+    exp_year: String,
+    has_cvv: bool,
+}
+
+#[derive(Serialize)]
+struct CardRevealView {
+    cardholder: String,
+    number: String,
+    exp_month: String,
+    exp_year: String,
+    cvv: String,
+}
+
+#[derive(Deserialize)]
+struct CardInput {
+    cardholder: String,
+    number: String,
+    exp_month: String,
+    exp_year: String,
+    cvv: String,
+}
+
+#[derive(Serialize)]
+struct TotpView {
+    code: String,
+    remaining: u64,
+}
+
+fn mask_card_number(number: &str) -> String {
+    let digits: String = number.chars().filter(|c| c.is_ascii_digit()).collect();
+    if digits.len() >= 4 {
+        let last4 = &digits[digits.len() - 4..];
+        format!("\u{2022}\u{2022}\u{2022}\u{2022} \u{2022}\u{2022}\u{2022}\u{2022} \u{2022}\u{2022}\u{2022}\u{2022} {last4}")
+    } else {
+        "\u{2022}\u{2022}\u{2022}\u{2022}".to_string()
+    }
+}
+
+#[derive(Serialize)]
 struct ItemView {
     change_page: Option<navigation::Destination>,
     pending: bool,
     favorite: bool,
+    has_totp: bool,
+    kind: ItemKind,
+    card: Option<CardSummaryView>,
     history_dates: Vec<u64>,
     id: String,
     short_id: String,
@@ -106,6 +156,18 @@ impl ItemView {
             change_page: navigation::resolve(&item.url),
             pending: item.pending_password().is_some(),
             favorite: item.favorite,
+            has_totp: item
+                .totp_secret
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty()),
+            kind: item.kind,
+            card: item.card.as_ref().map(|c| CardSummaryView {
+                cardholder: c.cardholder.clone(),
+                masked_number: mask_card_number(&c.number),
+                exp_month: c.exp_month.clone(),
+                exp_year: c.exp_year.clone(),
+                has_cvv: !c.cvv.trim().is_empty(),
+            }),
             history_dates: item.history_dates(),
             short_id: item.short_id().to_string(),
             title: item.title.clone(),
@@ -205,6 +267,48 @@ fn create_vault(
 }
 
 #[tauri::command]
+fn hello_status(state: State<AppState>, path: Option<String>) -> Result<hello::HelloStatus, String> {
+    let path = chosen_path(&state, path)?;
+    Ok(hello::hello_status(&path))
+}
+
+#[tauri::command]
+fn enable_hello(state: State<AppState>, password: String) -> Result<hello::HelloStatus, String> {
+    with_vault(&state, |_| Ok(()))?;
+    let path = state.path.lock().map_err(|_| busy())?.clone();
+    hello::enable_hello(&path, &password).map_err(|error| error.to_string())?;
+    Ok(hello::hello_status(&path))
+}
+
+#[tauri::command]
+fn disable_hello(state: State<AppState>) -> Result<hello::HelloStatus, String> {
+    with_vault(&state, |_| Ok(()))?;
+    let path = state.path.lock().map_err(|_| busy())?.clone();
+    hello::disable_hello(&path).map_err(|error| error.to_string())?;
+    Ok(hello::hello_status(&path))
+}
+
+#[tauri::command]
+fn unlock_with_hello(
+    state: State<AppState>,
+    vault_path: Option<String>,
+    idle_minutes: Option<u64>,
+) -> Result<VaultInfo, String> {
+    let path = chosen_path(&state, vault_path)?;
+    let unlocked = hello::unlock_with_hello(&path).map_err(|error| error.to_string())?;
+    {
+        let mut guard = state.unlocked.lock()?;
+        guard.begin(unlocked);
+        if let Some(mins) = idle_minutes {
+            guard.activity(mins);
+        }
+    }
+    *state.path.lock().map_err(|_| busy())? = path.clone();
+    let _ = config::save_vault_path(&path);
+    Ok(info_for(&state))
+}
+
+#[tauri::command]
 fn desktop_activity(state: State<AppState>, minutes: u64) -> Result<bool, String> {
     Ok(state.unlocked.lock()?.activity(minutes))
 }
@@ -249,30 +353,70 @@ fn add_item(
     state: State<AppState>,
     title: String,
     username: String,
-    password: String,
+    password: Option<String>,
     url: String,
     note: String,
+    kind: Option<ItemKind>,
+    totp_secret: Option<String>,
+    card: Option<CardInput>,
 ) -> Result<ItemView, String> {
     let trimmed_title = title.trim().to_string();
     if trimmed_title.is_empty() {
         return Err("title cannot be empty".to_string());
     }
-    if password.is_empty() {
-        return Err("password cannot be empty".to_string());
+    let kind = kind.unwrap_or(ItemKind::Login);
+    let normalized_totp = match totp_secret {
+        Some(secret) if !secret.trim().is_empty() => {
+            let trimmed = secret.trim().to_string();
+            totp::decode_base32(&trimmed).map_err(|error| error.to_string())?;
+            Some(trimmed)
+        }
+        _ => None,
+    };
+
+    let mut item = match kind {
+        ItemKind::Login => {
+            let pw = password.unwrap_or_default();
+            if pw.is_empty() {
+                return Err("password cannot be empty".to_string());
+            }
+            Item::new(
+                trimmed_title,
+                username.trim().to_string(),
+                pw,
+                url.trim().to_string(),
+                note,
+            )
+        }
+        ItemKind::Note => Item::new_note(trimmed_title, note),
+        ItemKind::Card => {
+            let c = card.ok_or_else(|| "card details are required".to_string())?;
+            if c.number.trim().is_empty() {
+                return Err("card number cannot be empty".to_string());
+            }
+            Item::new_card(
+                trimmed_title,
+                CardDetails {
+                    cardholder: c.cardholder.trim().to_string(),
+                    number: c.number.trim().to_string(),
+                    exp_month: c.exp_month.trim().to_string(),
+                    exp_year: c.exp_year.trim().to_string(),
+                    cvv: c.cvv.trim().to_string(),
+                },
+                note,
+            )
+        }
+    };
+    if kind == ItemKind::Login {
+        item.totp_secret = normalized_totp;
     }
+
     let path = state.path.lock().map_err(|_| busy())?.clone();
     let mut guard = state.unlocked.lock()?;
     let unlocked = guard
         .value
         .as_mut()
         .ok_or_else(|| "the vault is locked".to_string())?;
-    let item = Item::new(
-        trimmed_title,
-        username.trim().to_string(),
-        password,
-        url.trim().to_string(),
-        note,
-    );
     let view = ItemView::from_item(&item);
     unlocked.vault.items.push(item);
     if let Err(error) = unlocked.save(&path) {
@@ -306,6 +450,48 @@ fn reveal(state: State<AppState>, id: String) -> Result<String, String> {
 }
 
 #[tauri::command]
+fn reveal_card(state: State<AppState>, id: String) -> Result<CardRevealView, String> {
+    with_vault(&state, |unlocked| {
+        let item = unlocked
+            .vault
+            .find(&id)
+            .map_err(|error| error.to_string())?;
+        let card = item
+            .card
+            .as_ref()
+            .ok_or_else(|| "entry is not a payment card".to_string())?;
+        Ok(CardRevealView {
+            cardholder: card.cardholder.clone(),
+            number: card.number.clone(),
+            exp_month: card.exp_month.clone(),
+            exp_year: card.exp_year.clone(),
+            cvv: card.cvv.clone(),
+        })
+    })
+}
+
+#[tauri::command]
+fn get_totp(state: State<AppState>, id: String) -> Result<TotpView, String> {
+    with_vault(&state, |unlocked| {
+        let item = unlocked
+            .vault
+            .find(&id)
+            .map_err(|error| error.to_string())?;
+        let secret = item
+            .totp_secret
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .ok_or_else(|| "no TOTP secret configured".to_string())?;
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        let (code, remaining) = totp::generate_totp(secret, now).map_err(|e| e.to_string())?;
+        Ok(TotpView { code, remaining })
+    })
+}
+
+#[tauri::command]
 fn update_item(
     state: State<AppState>,
     id: String,
@@ -314,6 +500,9 @@ fn update_item(
     url: Option<String>,
     note: Option<String>,
     password: Option<String>,
+    kind: Option<ItemKind>,
+    totp_secret: Option<String>,
+    card: Option<CardInput>,
 ) -> Result<ItemView, String> {
     let path = state.path.lock().map_err(|_| busy())?.clone();
     let mut guard = state.unlocked.lock()?;
@@ -328,6 +517,9 @@ fn update_item(
                 return Err(cifra_core::Error::Invalid(
                     "Resolve the pending change first".into(),
                 ));
+            }
+            if let Some(next_kind) = kind {
+                item.kind = next_kind;
             }
             if let Some(value) = title {
                 item.title = value;
@@ -348,6 +540,29 @@ fn update_item(
                     ));
                 }
                 item.set_password(secret);
+            }
+            if let Some(secret) = totp_secret {
+                let trimmed = secret.trim();
+                if trimmed.is_empty() {
+                    item.totp_secret = None;
+                } else {
+                    totp::decode_base32(trimmed)?;
+                    item.totp_secret = Some(trimmed.to_string());
+                }
+            }
+            if let Some(c) = card {
+                if c.number.trim().is_empty() {
+                    return Err(cifra_core::Error::Invalid(
+                        "card number cannot be empty".into(),
+                    ));
+                }
+                item.card = Some(CardDetails {
+                    cardholder: c.cardholder.trim().to_string(),
+                    number: c.number.trim().to_string(),
+                    exp_month: c.exp_month.trim().to_string(),
+                    exp_year: c.exp_year.trim().to_string(),
+                    cvv: c.cvv.trim().to_string(),
+                });
             }
 
             Ok(())
@@ -559,6 +774,7 @@ fn audit_report(state: State<AppState>) -> Result<AuditView, String> {
             .vault
             .items
             .iter()
+            .filter(|item| item.kind == ItemKind::Login && !item.password.is_empty())
             .map(|item| item.password.as_str())
             .collect::<HashSet<&str>>()
             .len();
@@ -696,8 +912,17 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::new())
+        .setup(|app| {
+            #[cfg(windows)]
+            tray::init(app.handle().clone());
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             vault_info,
+            hello_status,
+            enable_hello,
+            disable_hello,
+            unlock_with_hello,
             desktop_activity,
             unlock,
             create_vault,
@@ -705,6 +930,8 @@ fn main() {
             change_password,
             list_items,
             reveal,
+            reveal_card,
+            get_totp,
             add_item,
             update_item,
             navigation::open_change_page,
