@@ -30,6 +30,8 @@ pub struct Item {
     pub url: String,
     pub note: String,
     pub created_at: u64,
+    #[serde(default)]
+    pub favorite: bool,
 }
 
 impl Item {
@@ -50,6 +52,7 @@ impl Item {
             url: url.into(),
             note: note.into(),
             created_at: now_secs(),
+            favorite: false,
         }
     }
 

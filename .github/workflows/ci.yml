@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Run Rust workspace tests
+        run: cargo test --workspace
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install Playwright and Chromium
+        shell: pwsh
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/target/browsers
+        run: |
+          New-Item -ItemType Directory -Force -Path target/browser-test | Out-Null
+          npm install --prefix target/browser-test --no-save playwright
+          npx --prefix target/browser-test playwright install chromium
+
+      - name: Run Node unit tests
+        run: node --test tests/autofill.cjs tests/session.cjs
+
+      - name: Run Playwright browser tests
+        shell: pwsh
+        run: |
+          node tests/layout.cjs
+          node tests/history.cjs
+          node tests/navigation.cjs

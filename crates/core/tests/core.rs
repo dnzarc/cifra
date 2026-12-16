@@ -455,3 +455,38 @@ fn backup_info_and_restore_backup_verify_and_restore() {
     assert!(store::backup_info(&path).is_err());
     assert!(store::restore_backup(&path, &key).is_err());
 }
+
+#[test]
+fn favorite_roundtrip_and_legacy_deserialization() {
+    let (_dir, path) = temp_vault();
+    store::init(&path, "correct horse battery").unwrap();
+
+    let mut unlocked = store::open(&path, "correct horse battery").unwrap();
+    let mut fav = Item::new("GitHub", "deniz", "s3cret-password", "https://github.com", "");
+    fav.favorite = true;
+    let regular = Item::new("Example", "alice", "other-password", "https://example.com", "");
+    assert!(!regular.favorite);
+    unlocked.vault.items.push(fav);
+    unlocked.vault.items.push(regular);
+    unlocked.save(&path).unwrap();
+    drop(unlocked);
+
+    let reopened = store::open(&path, "correct horse battery").unwrap();
+    assert_eq!(reopened.vault.items.len(), 2);
+    assert!(reopened.vault.items[0].favorite);
+    assert!(!reopened.vault.items[1].favorite);
+
+    // Legacy JSON without a `favorite` field must deserialize with `favorite == false`.
+    let legacy_json = r#"{
+        "id": "12345678-1234-1234-1234-1234567890ab",
+        "title": "Legacy Site",
+        "username": "legacy_user",
+        "password": "legacy_password",
+        "url": "https://legacy.example",
+        "note": "",
+        "created_at": 1700000000
+    }"#;
+    let legacy_item: Item = serde_json::from_str(legacy_json).unwrap();
+    assert_eq!(legacy_item.title, "Legacy Site");
+    assert!(!legacy_item.favorite);
+}

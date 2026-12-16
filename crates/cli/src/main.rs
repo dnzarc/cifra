@@ -64,6 +64,10 @@ enum Command {
         /// Filter by title, username or url
         #[arg(long)]
         search: Option<String>,
+
+        /// Show only favorite entries
+        #[arg(long)]
+        favorites: bool,
     },
 
     /// Copy a password to the clipboard
@@ -119,6 +123,14 @@ enum Command {
         /// Read the new password from the clipboard
         #[arg(long)]
         from_clipboard: bool,
+
+        /// Mark entry as favorite
+        #[arg(long, conflicts_with = "unfavorite")]
+        favorite: bool,
+
+        /// Remove favorite mark from entry
+        #[arg(long, conflicts_with = "favorite")]
+        unfavorite: bool,
     },
 
     /// Generate a strong password and copy it to the clipboard
@@ -156,6 +168,7 @@ struct UpdateFields {
     note: Option<String>,
     password: bool,
     from_clipboard: bool,
+    favorite: Option<bool>,
 }
 
 fn main() -> ExitCode {
@@ -175,7 +188,7 @@ fn run(cli: Cli) -> Result<()> {
         Command::Import { csv, shred_source } => cmd_import(&vault, &csv, shred_source),
         Command::Audit { online, top } => cmd_audit(&vault, online, top),
         Command::Export { out } => cmd_export(&vault, &out),
-        Command::List { search } => cmd_list(&vault, search),
+        Command::List { search, favorites } => cmd_list(&vault, search, favorites),
         Command::Get {
             id,
             show,
@@ -195,6 +208,8 @@ fn run(cli: Cli) -> Result<()> {
             note,
             password,
             from_clipboard,
+            favorite,
+            unfavorite,
         } => cmd_update(
             &vault,
             &id,
@@ -205,6 +220,13 @@ fn run(cli: Cli) -> Result<()> {
                 note,
                 password,
                 from_clipboard,
+                favorite: if favorite {
+                    Some(true)
+                } else if unfavorite {
+                    Some(false)
+                } else {
+                    None
+                },
             },
         ),
         Command::Generate {
@@ -319,23 +341,27 @@ fn cmd_audit(path: &Path, online: bool, top: Option<usize>) -> Result<()> {
     Ok(())
 }
 
-fn cmd_list(path: &Path, search: Option<String>) -> Result<()> {
+fn cmd_list(path: &Path, search: Option<String>, favorites: bool) -> Result<()> {
     let password = master_password("Master password: ")?;
     let unlocked = store::open(path, &password)?;
     let needle = search.map(|value| value.to_lowercase());
 
-    println!("{:<10}{:<28}{:<28}URL", "ID", "TITLE", "USERNAME");
+    println!("  {:<10}{:<28}{:<28}URL", "ID", "TITLE", "USERNAME");
 
     let mut shown = 0;
     for item in &unlocked.vault.items {
+        if favorites && !item.favorite {
+            continue;
+        }
         if let Some(needle) = &needle {
             let haystack = format!("{} {} {}", item.title, item.username, item.url).to_lowercase();
             if !haystack.contains(needle) {
                 continue;
             }
         }
+        let marker = if item.favorite { "★" } else { " " };
         println!(
-            "{:<10}{:<28}{:<28}{}",
+            "{marker} {:<10}{:<28}{:<28}{}",
             item.short_id(),
             truncate(&item.title, 26),
             truncate(&item.username, 26),
@@ -409,6 +435,7 @@ fn cmd_update(path: &Path, id: &str, fields: UpdateFields) -> Result<()> {
         note,
         password: change_password,
         from_clipboard,
+        favorite,
     } = fields;
 
     let master = master_password("Master password: ")?;
@@ -458,6 +485,10 @@ fn cmd_update(path: &Path, id: &str, fields: UpdateFields) -> Result<()> {
         }
         if let Some(secret) = new_password {
             item.set_password(secret);
+            changed = true;
+        }
+        if let Some(fav) = favorite {
+            item.favorite = fav;
             changed = true;
         }
 
@@ -677,12 +708,61 @@ mod tests {
 
     #[test]
     fn parses_global_vault_flag_with_subcommands() {
-        let cli = Cli::try_parse_from(["cifra", "--vault", "my.vault", "list", "--search", "gh"])
-            .unwrap();
+        let cli = Cli::try_parse_from([
+            "cifra",
+            "--vault",
+            "my.vault",
+            "list",
+            "--search",
+            "gh",
+            "--favorites",
+        ])
+        .unwrap();
         assert_eq!(cli.vault, Some(PathBuf::from("my.vault")));
         match cli.command {
-            Command::List { search } => assert_eq!(search.as_deref(), Some("gh")),
+            Command::List { search, favorites } => {
+                assert_eq!(search.as_deref(), Some("gh"));
+                assert!(favorites);
+            }
             _ => panic!("expected List command"),
         }
+    }
+
+    #[test]
+    fn parses_update_favorite_flags() {
+        let cli = Cli::try_parse_from(["cifra", "update", "abc123", "--favorite"]).unwrap();
+        match cli.command {
+            Command::Update {
+                id,
+                favorite,
+                unfavorite,
+                ..
+            } => {
+                assert_eq!(id, "abc123");
+                assert!(favorite);
+                assert!(!unfavorite);
+            }
+            _ => panic!("expected Update command"),
+        }
+
+        let cli = Cli::try_parse_from(["cifra", "update", "abc123", "--unfavorite"]).unwrap();
+        match cli.command {
+            Command::Update {
+                id,
+                favorite,
+                unfavorite,
+                ..
+            } => {
+                assert_eq!(id, "abc123");
+                assert!(!favorite);
+                assert!(unfavorite);
+            }
+            _ => panic!("expected Update command"),
+        }
+
+        assert!(
+            Cli::try_parse_from(["cifra", "update", "abc123", "--favorite", "--unfavorite"])
+                .is_err()
+        );
     }
 }
