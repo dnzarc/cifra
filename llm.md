@@ -22,13 +22,15 @@ Built and working:
 Phase 3: MV3 extension and native host. Manual autofill verified in Brave on Windows.
 Phase 4 is in progress. Local password history and restore are implemented. Assisted change forms are implemented. Remote submission is manual.
 
-Recent commits, newest first:
-- `818a150` Replace placeholder icon with glass keyhole squircle (superseded)
-- `142487a` Ignore Tauri generated schemas
-- `ecae6c3` Add Tauri desktop UI (Phase 2)
-- `9737609` Add generate and update commands for password rotation
-- `8012867` Allow vault path via CIFRA_VAULT environment variable
-- `ed2f14b` Phase 1: encrypted vault, CSV import and password audit CLI
+Milestone commits (subjects only; hashes change on history rewrites):
+- Add browser autofill, password history, idle lock and encrypted backups
+- Add llm.md handoff document for incoming AI or developer
+- Replace placeholder icon with glass keyhole squircle (superseded)
+- Ignore Tauri generated schemas
+- Add Tauri desktop UI (Phase 2)
+- Add generate and update commands for password rotation
+- Allow vault path via CIFRA_VAULT environment variable
+- Phase 1: encrypted vault, CSV import and password audit CLI
 
 Verification baseline: clippy clean, test 23/23 across core, host and app.
 
