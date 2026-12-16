@@ -23,9 +23,9 @@ servers.**
 
 ## What it does
 
-- **Import** Chrome / Edge / Brave / Opera / Firefox CSV exports
-- **Detect** weak passwords, reused passwords, and breached passwords
-- **Encrypt** the whole vault with Argon2id + AES-256-GCM
+- **Import & Export** Chrome / Edge / Brave / Opera / Firefox CSV exports, and export to plaintext CSV
+- **Detect** weak passwords, reused passwords, and breached passwords in the Security Center
+- **Encrypt** the whole vault with Argon2id + AES-256-GCM, with automatic `.bak` backup and in-app restore
 - **Copy** secrets to the clipboard and clear them automatically
 - **Shred** the plaintext CSV you imported from
 
@@ -107,12 +107,19 @@ cifra --vault my.vault import passwords.csv --shred-source   # delete the CSV af
 # Audit: weak, reused, optionally breached
 cifra --vault my.vault audit
 cifra --vault my.vault audit --online
+cifra --vault my.vault audit --top 10
+
+# Export entries to plaintext CSV
+cifra --vault my.vault export backup.csv
 
 # Work with entries
 cifra --vault my.vault list --search github
+cifra --vault my.vault list --favorites
 cifra --vault my.vault get 57e10099              # clipboard, clears after 20s
 cifra --vault my.vault get 57e10099 --show       # print instead
 cifra --vault my.vault add --title GitHub --username deniz --url https://github.com
+cifra --vault my.vault update 57e10099 --favorite
+cifra --vault my.vault update 57e10099 --unfavorite
 cifra --vault my.vault delete 57e10099
 cifra --vault my.vault passwd
 
@@ -127,9 +134,14 @@ cifra update 57e10099 --title "GitHub Work" --username deniz@work
 ## Desktop app
 
 The Tauri window wraps the same core. It reads the vault path from the
-resolver above and offers the vault list, detail view, **Import CSV** (Brave,
-Chrome or Firefox export, duplicates skipped by username+URL; the source CSV is
-left on disk), password rotation (generate, copy, save) and the audit panel.
+resolver above and offers:
+
+- **Vault management**: **+ New** entry creation, detail view with password rotation and local history, **Import CSV** (Brave, Chrome or Firefox export, duplicates skipped by username+URL; the source CSV is left on disk), and **Export CSV** (plaintext CSV export).
+- **Local site icons**: deterministic domain/title initials fallback with zero remote favicon requests.
+- **Security Center** (`Security` tab): distinct vs. total password counts, prioritized at-risk account queue linked directly to the password change flow, online breach check status with timestamp and progress, and recent password changes.
+- **Backup & Master Password**: in-app `.bak` inspection and confirmed restore (**Backup** in the toolbar or **Restore from backup** on the lock screen), plus **Password** to change the master password.
+- **Themes & Languages**: Light / Dark / System theme selector and Turkish / English (`TR` / `EN`) toggle, persisted locally.
+- **Auto-lock & Windows session lock**: configurable idle timeout (1, 5, or 15 minutes) and immediate lock when Windows locks the session.
 
 ```sh
 cargo run -p cifra-app
@@ -177,6 +189,11 @@ cargo test --workspace
 cargo clippy --workspace --all-targets
 cargo fmt --all
 ```
+
+Windows CI (`.github/workflows/ci.yml`) runs `cargo test --workspace`, Node unit
+tests (`tests/autofill.cjs`, `tests/session.cjs`), and Playwright browser tests
+(`tests/layout.cjs`, `tests/history.cjs`, `tests/navigation.cjs`) on every push
+and pull request.
 
 The core crate is intentionally UI-agnostic so the CLI, a desktop app and a
 browser bridge can all share the same tested vault format.
@@ -255,11 +272,14 @@ discard history when they save the vault. Upgrade all writers together.
 
 Rebuild cifra-host and reload the unpacked extension in Brave. Leave the
 checkbox off for one-shot access. With it enabled, other people using this
-browser profile can select logins until the fixed five-minute deadline. Open
-Cifra on an HTTPS page and choose Lock now to disconnect early. Desktop lock
+browser profile can select logins until the fixed five-minute deadline. Open Cifra on an HTTPS page and choose Lock now to disconnect early. Desktop lock
 is independent. A changed vault timestamp invalidates the next native request.
 If that happens, reopen Cifra and unlock again. A popup selection expires
-after 60 seconds even during a five-minute session.
+after 60 seconds even during a five-minute session. The MV3 service worker
+maintains a keep-alive heartbeat while a five-minute session is active, and the
+native host returns structured error codes (`bad_password`, `vault_not_found`,
+`session_expired`, `vault_changed`, `invalid_origin`, `host_not_found`) so the
+popup can display specific recovery guidance.
 
 After the browser test prerequisites, run node tests/history.cjs for the
 desktop demo and node --test tests/session.cjs tests/autofill.cjs for the
@@ -319,16 +339,20 @@ The test verifies the requested tab address before provider redirects.
 ### Desktop auto-lock and local rollback
 
 Choose **Auto-lock** in the desktop toolbar. Cifra locks after 1, 5 (default)
-or 15 minutes without input in this app. Brave has a separate session. Use
-**Lock vault** before leaving the computer.
+or 15 minutes without input in this app, and also locks immediately when
+Windows locks the session. Brave has a separate session. Use **Lock vault**
+before leaving the computer.
 
 Each save of an existing vault keeps one previous encrypted revision beside
-it as <vault>.bak. The first backup is the empty vault. A successful master
+it as `<vault>.bak`. The first backup is the empty vault. A successful master
 password change refreshes the backup with the new password. If the change
 fails during writing, retain both passwords until both files are verified.
 Opening the vault alone creates no backup. A local backup can retain a
 recently deleted entry and does not protect against disk failure.
 
-To recover, close the desktop app and CLI, copy the .bak file to a different
-unused .vault name and open that copy in Cifra. Verify its contents before
-switching. Keep the original intact. Do not edit one vault in multiple processes.
+You can inspect and restore `<vault>.bak` directly in the desktop app via
+**Backup** (or **Restore from backup** on the lock screen) after validating the
+backup with your master password and confirming. To recover manually, close the
+desktop app and CLI, copy the `.bak` file to a different unused `.vault` name
+and open that copy in Cifra. Verify its contents before switching. Keep the
+original intact. Do not edit one vault in multiple processes.

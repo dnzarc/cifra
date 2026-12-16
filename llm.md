@@ -434,9 +434,9 @@ Keep network use within section 9. Check tasks only after implementation and tes
 - [x] Lock the desktop after inactivity, clear visible secrets, and enforce expiry in Rust.
 - [x] Automatic encrypted backup on save, with a tested recovery procedure.
 - [ ] Offer Windows Hello unlock with device-bound key protection and master password fallback.
-- [ ] Add a restore screen with backup validation and explicit confirmation.
+- [x] Add a restore screen with backup validation and explicit confirmation.
 - [x] Let users choose a desktop idle timeout.
-- [ ] Lock immediately when Windows locks the session.
+- [x] Lock immediately when Windows locks the session.
 
 ### P1 — Brave sign-in experience
 - [ ] Show a compact Cifra icon in supported sign-in fields with site permission.
@@ -448,19 +448,22 @@ Keep network use within section 9. Check tasks only after implementation and tes
 - [ ] Test the complete field-to-fill flow in Brave using synthetic accounts.
 
 ### P1 — Security center on the home screen
-- [ ] Display total accounts and number of distinct passwords.
-- [ ] Show unique at-risk accounts and prioritize breached, reused and weak combinations.
-- [ ] Include breach results, last check time, progress and an explicit unchecked state.
-- [ ] Show recently changed passwords by account and date without exposing secrets.
-- [ ] Link the prioritized queue directly to the existing password change flow.
+- [x] Display total accounts and number of distinct passwords.
+- [x] Show unique at-risk accounts and prioritize breached, reused and weak combinations.
+- [x] Include breach results, last check time, progress and an explicit unchecked state.
+- [x] Show recently changed passwords by account and date without exposing secrets.
+- [x] Link the prioritized queue directly to the existing password change flow.
 
 ### P1 — Everyday desktop use
-- [ ] Add local site icons with initials as fallback and no remote favicon requests.
-- [ ] Add persistent favorites and a favorites filter.
-- [ ] Add Turkish and English across desktop, extension and user-facing messages.
-- [ ] Add light, dark and system themes with saved preference.
+- [x] Add local site icons with initials as fallback and no remote favicon requests.
+- [ ] Add persistent favorites and a favorites filter in desktop (core and CLI `--favorites`/`--favorite` done).
+- [x] Add Turkish and English across desktop and user-facing messages (extension i18n pending).
+- [x] Add light, dark and system themes with saved preference.
 - [ ] Add a tray menu with open, lock and quit.
 - [ ] Add a configurable global shortcut to show Cifra without bypassing unlock.
+
+### CLI
+- [x] Add CLI CSV export (`cifra export <out>`) and `cifra audit --top N`.
 
 ### P2 — More vault types
 - [ ] Add an offline TOTP authenticator with protected seeds and time remaining.
@@ -470,7 +473,8 @@ Keep network use within section 9. Check tasks only after implementation and tes
 ### Distribution
 - [ ] Build a one-click Windows installer with desktop shortcut and native host registration.
 - [ ] Test updates, rollback and uninstall without deleting user vaults.
-- [ ] Add Windows CI, release checks and signing when credentials are available.
+- [x] Add Windows CI (`.github/workflows/ci.yml`).
+- [ ] Release checks and code signing when credentials are available.
 
 ### Implementation notes for section 13
 
