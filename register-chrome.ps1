@@ -1,6 +1,7 @@
 param([switch]$PrepareOnly)
 $ErrorActionPreference = 'Stop'
 $candidate = Join-Path $PSScriptRoot 'cifra-host.exe'
+if (!(Test-Path -LiteralPath $candidate)) { $candidate = Join-Path $PSScriptRoot 'target\release\cifra-host.exe' }
 if (!(Test-Path -LiteralPath $candidate)) { $candidate = Join-Path $PSScriptRoot 'target\debug\cifra-host.exe' }
 $exe = (Resolve-Path -LiteralPath $candidate).Path
 $publicKey = (Get-Content -Raw -LiteralPath "$PSScriptRoot\extension\manifest.json" | ConvertFrom-Json).key

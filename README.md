@@ -6,7 +6,7 @@ Cifra keeps your passwords in a single encrypted file on your own disk. Nothing
 leaves the machine except an optional, anonymous breach check — and even then,
 only the first five characters of a SHA-1 hash.
 
-> **Status:** early alpha (pre-release `v0.2.0-alpha.1`). Phase 1 (vault + audit
+> **Status:** early alpha (`v0.2.2`). Phase 1 (vault + audit
 > + CLI), Phase 2 (desktop UI) and Phase 3 (experimental Brave/Chrome autofill)
 > are built. Phase 4 is in progress: local password history/restore, assisted
 > password change forms and encrypted local backups are implemented. The
@@ -73,7 +73,7 @@ button uses the native file dialog.
 
 ### Pre-release package
 
-The `v0.2.0-alpha.1` GitHub pre-release ships a Windows x64 zip with:
+The earlier `v0.2.0-alpha.1` GitHub pre-release shipped a Windows x64 zip with:
 
 - `cifra.exe`, `cifra-app.exe`, `cifra-host.exe`
 - `register-chrome.ps1` and `extension/` (experimental autofill)

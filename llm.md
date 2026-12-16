@@ -22,9 +22,13 @@ Built and working:
 Phase 3: MV3 extension and native host. Manual autofill verified in Brave on Windows.
 Phase 4 is in progress. Local password history and restore are implemented. Assisted change forms are implemented. The extension popup can explicitly submit a filled change form (Submit now) with captcha/2FA guards; desktop confirmation remains manual.
 
-Public repo: https://github.com/dnzarc/cifra (branch `main`). Pre-release `v0.2.0-alpha.1` ships a Windows x64 zip: cifra.exe, cifra-app.exe, cifra-host.exe, register-chrome.ps1, extension/, README.md, LICENSE, INSTALL.txt, SHA256SUMS.txt. Unsigned binaries; alpha only. Personal paths and the author email in git history were scrubbed for public release.
+Public repo: https://github.com/dnzarc/cifra (branch `main`). Current workspace version is `v0.2.2` (NSIS installer). Earlier pre-release `v0.2.0-alpha.1` shipped a Windows x64 zip: cifra.exe, cifra-app.exe, cifra-host.exe, register-chrome.ps1, extension/, README.md, LICENSE, INSTALL.txt, SHA256SUMS.txt. Unsigned binaries; alpha only. Personal paths and the author email in git history were scrubbed for public release.
 
 Milestone commits (subjects only; hashes change on history rewrites):
+- Add explicit Submit now flow for browser password changes
+- Add Windows installer, saved vault path and desktop CSV import
+- Prepare v0.2.0-alpha.1 pre-release package
+- Sanitize llm.md milestone list for public history
 - Add browser autofill, password history, idle lock and encrypted backups
 - Add llm.md handoff document for incoming AI or developer
 - Replace placeholder icon with glass keyhole squircle (superseded)
@@ -34,16 +38,19 @@ Milestone commits (subjects only; hashes change on history rewrites):
 - Allow vault path via CIFRA_VAULT environment variable
 - Phase 1: encrypted vault, CSV import and password audit CLI
 
-Verification baseline: clippy clean, test 23/23 across core, host and app.
+Verification baseline: clippy clean, test 25/25 across core, host and app.
 
 ## 3. Repo map
 
 ~~~
 Cifra/
-  Cargo.toml                  workspace: core, cli, app; shared deps; release profile
+  Cargo.toml                  workspace: core, cli, app, host; shared deps; release profile
   README.md                   user-facing docs (English)
+  register-chrome.ps1         registers dev.cifra.host native messaging host for Chrome/Brave
+  Update-Cifra.cmd            updates desktop shortcut to target/debug/cifra-app.exe
   crates/core/                cifra-core library (UI-agnostic)
     src/lib.rs                module list + re-exports
+    src/config.rs             vault path resolution (explicit > CIFRA_VAULT > config.json > Documents), 1 test
     src/crypto.rs             KdfParams, CipherParams, derive_key, encrypt, decrypt
     src/store.rs              vault file envelope, init/open/save/change_password, shred_file
     src/model.rs              Item, Vault, find/find_mut/remove, set_password, Drop zeroize
@@ -56,11 +63,35 @@ Cifra/
   crates/cli/                 cifra-cli -> binary "cifra"
     src/main.rs               clap command surface
   crates/app/                 cifra-app -> Tauri v2 window
-    src/main.rs               AppState + 17 tauri commands
+    src/main.rs               AppState + 18 tauri commands
+    src/idle.rs               IdleVault inactivity lock (1/5/15 min), 1 test
+    src/navigation.rs         open_change_page command + sanitized HTTPS route resolver, 2 tests
     tauri.conf.json           productName Cifra, identifier dev.cifra.app
     build.rs                  tauri_build::build()
+    installer-hooks.nsh       NSIS post-install --register / pre-uninstall --unregister
+    capabilities/default.json Tauri dialog + core permissions
     icons/icon.ico, icon.png  multi-size ICO (16..256) + 1024 source
     ui/index.html|styles.css|app.js   vanilla UI, no build step, mock mode
+  crates/host/                cifra-host -> Chrome/Brave native messaging host
+    src/main.rs               stdio native messaging loop + --register/--unregister (4 tests)
+    examples/fixture.rs       disposable vault generator for browser tests
+  extension/                  MV3 browser extension (experimental Brave/Chrome autofill)
+    manifest.json             MV3 manifest (activeTab, scripting, nativeMessaging, fixed ID)
+    popup.html|popup.css|popup.js   unlock, account picker, login/change-form fill, Submit now
+    session.js                MV3 service worker for optional 5-minute native session
+    navigation.js             change-password page discovery + routes.json lookup
+    routes.json               exact-host password settings directory (15 services)
+    icon16/32/48/128.png      extension toolbar icons
+  scripts/
+    build-icons.cjs           generates app/extension icons from mark.svg
+    update-desktop.ps1        updates desktop shortcut to target/debug/cifra-app.exe
+  tests/
+    autofill.cjs              DOM/form fill, changeForm, submitChangeForm unit tests (10 tests)
+    session.cjs               service worker 5-minute session unit test (1 test)
+    browser.cjs               Playwright Chromium + cifra-host regression (--native optional)
+    history.cjs               desktop demo password history/restore check
+    layout.cjs                desktop demo layout & keyboard navigation check
+    navigation.cjs            popup navigation & routes.json check
 ~~~
 
 ## 4. Vault format and crypto (exact)
@@ -279,7 +310,7 @@ Deployment on this machine:
 
 1. `cargo fmt --all && cargo clippy --workspace --all-targets && cargo test --workspace`
    Expect: no warnings, 25 passing Rust tests (17 core + 1 config + 3 app + 4 host),
-   plus `node --test tests/autofill.cjs` (10 tests) and `node tests/browser.cjs`.
+   plus `node --test tests/autofill.cjs tests/session.cjs` (11 tests) and `node tests/browser.cjs`.
 2. UI without Tauri: open crates/app/ui/index.html in a browser, master password
    "demo" -> list/detail/reveal/generate/save/edit/delete/lock, Audit tab ->
    "Check breaches online" (mock). Console must stay error-free.
