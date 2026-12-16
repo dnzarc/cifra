@@ -452,7 +452,7 @@ checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
 name = "cifra-app"
-version = "0.2.2"
+version = "0.3.0-beta.1"
 dependencies = [
  "arboard",
  "cifra-core",
@@ -466,7 +466,7 @@ dependencies = [
 
 [[package]]
 name = "cifra-cli"
-version = "0.2.2"
+version = "0.3.0-beta.1"
 dependencies = [
  "arboard",
  "cifra-core",
@@ -476,7 +476,7 @@ dependencies = [
 
 [[package]]
 name = "cifra-core"
-version = "0.2.2"
+version = "0.3.0-beta.1"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -497,7 +497,7 @@ dependencies = [
 
 [[package]]
 name = "cifra-host"
-version = "0.2.2"
+version = "0.3.0-beta.1"
 dependencies = [
  "cifra-core",
  "serde",

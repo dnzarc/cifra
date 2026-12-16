@@ -6,7 +6,7 @@ on:
       - 'v*'
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   release-windows:
@@ -155,6 +155,19 @@ jobs:
             Copy-Item -LiteralPath $inst.FullName -Destination $distDir -Force
           }
 
+          $pkgName = "cifra-$($env:GITHUB_REF_NAME -replace '^v', '')-win-x64"
+          $pkgDir = Join-Path $env:RUNNER_TEMP $pkgName
+          if (Test-Path -LiteralPath $pkgDir) {
+            Remove-Item -LiteralPath $pkgDir -Recurse -Force
+          }
+          New-Item -ItemType Directory -Force -Path $pkgDir | Out-Null
+          foreach ($bin in @('target\release\cifra.exe', 'target\release\cifra-host.exe', 'target\release\cifra-app.exe', 'register-chrome.ps1', 'README.md', 'LICENSE')) {
+            Copy-Item -LiteralPath $bin -Destination $pkgDir -Force
+          }
+          Copy-Item -LiteralPath 'extension' -Destination (Join-Path $pkgDir 'extension') -Recurse -Force
+          $zipPath = Join-Path $distDir "$pkgName.zip"
+          Compress-Archive -Path $pkgDir -DestinationPath $zipPath -Force
+
           $sumLines = Get-ChildItem -LiteralPath $distDir -File | Sort-Object Name | ForEach-Object {
             $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
             "$hash  $($_.Name)"
@@ -169,3 +182,18 @@ jobs:
           name: cifra-windows-${{ github.ref_name }}
           path: dist/*
           if-no-files-found: error
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = $env:GITHUB_REF_NAME
+          $assets = @(Get-ChildItem -LiteralPath 'dist' -File | ForEach-Object { $_.FullName })
+          $args = @('release', 'create', $tag) + $assets + @('--title', "Cifra $tag", '--generate-notes', '--verify-tag')
+          if ($tag -like '*-*') {
+            $args += '--prerelease'
+          }
+          & gh @args
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
