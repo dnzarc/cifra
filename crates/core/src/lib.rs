@@ -12,6 +12,7 @@ pub mod generate;
 pub mod import;
 pub mod model;
 pub mod store;
+pub mod totp;
 
 pub use error::{Error, Result};
 pub use zeroize::Zeroizing;

@@ -489,4 +489,36 @@ fn favorite_roundtrip_and_legacy_deserialization() {
     let legacy_item: Item = serde_json::from_str(legacy_json).unwrap();
     assert_eq!(legacy_item.title, "Legacy Site");
     assert!(!legacy_item.favorite);
+    assert!(legacy_item.totp_secret.is_none());
+}
+
+#[test]
+fn totp_secret_roundtrip_and_legacy_vault() {
+    let (_dir, path) = temp_vault();
+    store::init(&path, "correct horse battery").unwrap();
+
+    let mut unlocked = store::open(&path, "correct horse battery").unwrap();
+    let mut with_totp = Item::new("GitHub", "deniz", "s3cret-password", "https://github.com", "");
+    with_totp.totp_secret = Some("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ".to_string());
+    let without_totp = Item::new("Example", "alice", "other-password", "https://example.com", "");
+    assert!(without_totp.totp_secret.is_none());
+    unlocked.vault.items.push(with_totp);
+    unlocked.vault.items.push(without_totp);
+    unlocked.save(&path).unwrap();
+    drop(unlocked);
+
+    let reopened = store::open(&path, "correct horse battery").unwrap();
+    assert_eq!(
+        reopened.vault.items[0].totp_secret.as_deref(),
+        Some("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ")
+    );
+    assert!(reopened.vault.items[1].totp_secret.is_none());
+
+    let (code, remaining) = cifra_core::totp::generate_totp(
+        reopened.vault.items[0].totp_secret.as_deref().unwrap(),
+        59,
+    )
+    .unwrap();
+    assert_eq!(code, "287082");
+    assert_eq!(remaining, 1);
 }

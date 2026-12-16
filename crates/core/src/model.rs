@@ -32,6 +32,8 @@ pub struct Item {
     pub created_at: u64,
     #[serde(default)]
     pub favorite: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub totp_secret: Option<String>,
 }
 
 impl Item {
@@ -53,6 +55,7 @@ impl Item {
             note: note.into(),
             created_at: now_secs(),
             favorite: false,
+            totp_secret: None,
         }
     }
 
@@ -134,6 +137,7 @@ impl Drop for Item {
         self.pending.zeroize();
         self.history.clear();
         self.note.zeroize();
+        self.totp_secret.zeroize();
     }
 }
 

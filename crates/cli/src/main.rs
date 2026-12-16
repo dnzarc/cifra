@@ -2,13 +2,14 @@ use std::collections::HashSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use cifra_core::analyze::{self, Audit};
 use cifra_core::breach;
 use cifra_core::generate;
 use cifra_core::import;
 use cifra_core::model::Item;
+use cifra_core::totp;
 use cifra_core::{store, Error, Result, Zeroizing};
 use clap::{Parser, Subcommand};
 
@@ -84,6 +85,12 @@ enum Command {
         clear_after: u64,
     },
 
+    /// Generate a 6-digit TOTP code for an entry
+    Totp {
+        /// Entry id or id prefix
+        id: String,
+    },
+
     /// Add an entry
     Add {
         #[arg(long)]
@@ -131,6 +138,14 @@ enum Command {
         /// Remove favorite mark from entry
         #[arg(long, conflicts_with = "favorite")]
         unfavorite: bool,
+
+        /// Set or replace the Base32 TOTP secret
+        #[arg(long, value_name = "SECRET", conflicts_with = "clear_totp")]
+        totp: Option<String>,
+
+        /// Remove the TOTP secret from this entry
+        #[arg(long, conflicts_with = "totp")]
+        clear_totp: bool,
     },
 
     /// Generate a strong password and copy it to the clipboard
@@ -169,6 +184,8 @@ struct UpdateFields {
     password: bool,
     from_clipboard: bool,
     favorite: Option<bool>,
+    totp: Option<String>,
+    clear_totp: bool,
 }
 
 fn main() -> ExitCode {
@@ -194,6 +211,7 @@ fn run(cli: Cli) -> Result<()> {
             show,
             clear_after,
         } => cmd_get(&vault, &id, show, clear_after),
+        Command::Totp { id } => cmd_totp(&vault, &id),
         Command::Add {
             title,
             username,
@@ -210,6 +228,8 @@ fn run(cli: Cli) -> Result<()> {
             from_clipboard,
             favorite,
             unfavorite,
+            totp,
+            clear_totp,
         } => cmd_update(
             &vault,
             &id,
@@ -227,6 +247,8 @@ fn run(cli: Cli) -> Result<()> {
                 } else {
                     None
                 },
+                totp,
+                clear_totp,
             },
         ),
         Command::Generate {
@@ -409,6 +431,23 @@ fn cmd_get(path: &Path, id: &str, show: bool, clear_after: u64) -> Result<()> {
     Ok(())
 }
 
+fn cmd_totp(path: &Path, id: &str) -> Result<()> {
+    let password = master_password("Master password: ")?;
+    let unlocked = store::open(path, &password)?;
+    let item = unlocked.vault.find(id)?;
+    let secret = item
+        .totp_secret
+        .as_deref()
+        .ok_or_else(|| Error::Invalid("no TOTP secret configured for this entry".into()))?;
+    let unix_secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let (code, remaining) = totp::generate_totp(secret, unix_secs)?;
+    println!("{code} ({remaining}s remaining)");
+    Ok(())
+}
+
 fn cmd_add(path: &Path, title: String, username: String, url: String, note: String) -> Result<()> {
     let password = master_password("Master password: ")?;
     let mut unlocked = store::open(path, &password)?;
@@ -436,7 +475,13 @@ fn cmd_update(path: &Path, id: &str, fields: UpdateFields) -> Result<()> {
         password: change_password,
         from_clipboard,
         favorite,
+        totp,
+        clear_totp,
     } = fields;
+
+    if let Some(secret) = totp.as_deref() {
+        totp::decode_base32(secret)?;
+    }
 
     let master = master_password("Master password: ")?;
     let mut unlocked = store::open(path, &master)?;
@@ -489,6 +534,14 @@ fn cmd_update(path: &Path, id: &str, fields: UpdateFields) -> Result<()> {
         }
         if let Some(fav) = favorite {
             item.favorite = fav;
+            changed = true;
+        }
+        if let Some(secret) = totp {
+            let _ = Zeroizing::new(item.totp_secret.take());
+            item.totp_secret = Some(secret);
+            changed = true;
+        } else if clear_totp {
+            let _ = Zeroizing::new(item.totp_secret.take());
             changed = true;
         }
 
@@ -764,5 +817,56 @@ mod tests {
             Cli::try_parse_from(["cifra", "update", "abc123", "--favorite", "--unfavorite"])
                 .is_err()
         );
+    }
+
+    #[test]
+    fn parses_totp_subcommand_and_update_flags() {
+        let cli = Cli::try_parse_from(["cifra", "totp", "abc123"]).unwrap();
+        match cli.command {
+            Command::Totp { id } => assert_eq!(id, "abc123"),
+            _ => panic!("expected Totp command"),
+        }
+
+        let cli =
+            Cli::try_parse_from(["cifra", "update", "abc123", "--totp", "JBSWY3DPEHPK3PXP"])
+                .unwrap();
+        match cli.command {
+            Command::Update {
+                id,
+                totp,
+                clear_totp,
+                ..
+            } => {
+                assert_eq!(id, "abc123");
+                assert_eq!(totp.as_deref(), Some("JBSWY3DPEHPK3PXP"));
+                assert!(!clear_totp);
+            }
+            _ => panic!("expected Update command"),
+        }
+
+        let cli = Cli::try_parse_from(["cifra", "update", "abc123", "--clear-totp"]).unwrap();
+        match cli.command {
+            Command::Update {
+                id,
+                totp,
+                clear_totp,
+                ..
+            } => {
+                assert_eq!(id, "abc123");
+                assert!(totp.is_none());
+                assert!(clear_totp);
+            }
+            _ => panic!("expected Update command"),
+        }
+
+        assert!(Cli::try_parse_from([
+            "cifra",
+            "update",
+            "abc123",
+            "--totp",
+            "JBSWY3DPEHPK3PXP",
+            "--clear-totp",
+        ])
+        .is_err());
     }
 }
