@@ -1,6 +1,8 @@
 param([switch]$PrepareOnly)
 $ErrorActionPreference = 'Stop'
-$exe = (Resolve-Path -LiteralPath "$PSScriptRoot\target\debug\cifra-host.exe").Path
+$candidate = Join-Path $PSScriptRoot 'cifra-host.exe'
+if (!(Test-Path -LiteralPath $candidate)) { $candidate = Join-Path $PSScriptRoot 'target\debug\cifra-host.exe' }
+$exe = (Resolve-Path -LiteralPath $candidate).Path
 $publicKey = (Get-Content -Raw -LiteralPath "$PSScriptRoot\extension\manifest.json" | ConvertFrom-Json).key
 $sha = [Security.Cryptography.SHA256]::Create()
 try {
@@ -20,7 +22,9 @@ $manifest = @{
 } | ConvertTo-Json
 Write-Output "Cifra extension ID $id"
 if ($PrepareOnly) {
-    $preview = Join-Path $PSScriptRoot 'target\host-preview.json'
+    $previewDir = Join-Path $PSScriptRoot 'target'
+    if (!(Test-Path -LiteralPath $previewDir)) { $previewDir = $PSScriptRoot }
+    $preview = Join-Path $previewDir 'host-preview.json'
     [IO.File]::WriteAllText($preview, $manifest, [Text.UTF8Encoding]::new($false))
     return
 }

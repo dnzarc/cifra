@@ -1,7 +1,7 @@
 # Cifra — LLM handoff / project contract
 
 > Read this first. This file is the single source of truth for an AI or developer
-> picking up the repo. Last updated: 2026-12-15.
+> picking up the repo. Last updated: 2026-12-16.
 
 ## 1. What Cifra is
 
@@ -10,10 +10,10 @@ no server, no account. Rust core + CLI + Tauri v2 desktop UI. Tagline:
 "Local-first encrypted password vault with honest auditing."
 
 - Repo: local git checkout, branch `main`
-- Workspace version 0.1.0, Rust 2021, cargo 1.100, MSVC toolchain
+- Workspace version 0.2.0, Rust 2021, cargo 1.100, MSVC toolchain
 - Non-goals: cloud sync, telemetry, anything that sends vault data off the machine
 
-## 2. Current status (2026-12-15)
+## 2. Current status (2026-12-16)
 
 Built and working:
 - Phase 1 — encrypted vault, CSV import, offline/online audit, CLI
@@ -21,6 +21,8 @@ Built and working:
 
 Phase 3: MV3 extension and native host. Manual autofill verified in Brave on Windows.
 Phase 4 is in progress. Local password history and restore are implemented. Assisted change forms are implemented. Remote submission is manual.
+
+Public repo: https://github.com/dnzarc/cifra (branch `main`). Pre-release `v0.2.0-alpha.1` ships a Windows x64 zip: cifra.exe, cifra-app.exe, cifra-host.exe, register-chrome.ps1, extension/, README.md, LICENSE, INSTALL.txt, SHA256SUMS.txt. Unsigned binaries; alpha only. Personal paths and the author email in git history were scrubbed for public release.
 
 Milestone commits (subjects only; hashes change on history rewrites):
 - Add browser autofill, password history, idle lock and encrypted backups
@@ -160,7 +162,7 @@ cargo run -p cifra-cli -- --vault <file> <command>
 Release build:
 
 ~~~powershell
-cargo build --release -p cifra-app
+cargo build --release --workspace
 ~~~
 
 The workspace release profile is lto = true, codegen-units = 1, strip = true.
@@ -168,7 +170,7 @@ On this machine that LTO link hung once (rustc at ~0% CPU, no progress). The
 workaround that worked was an env override with a single fast profile:
 
 ~~~powershell
-cmd /c "set CARGO_PROFILE_RELEASE_LTO=false&& set CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16&& cargo build --release -p cifra-app --offline 2>&1"
+cmd /c "set CARGO_PROFILE_RELEASE_LTO=false&& set CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16&& cargo build --release --workspace --offline 2>&1"
 ~~~
 
 Output is ~1 MB larger, same behaviour. Also note: cargo stdout/stderr is silent

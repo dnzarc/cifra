@@ -6,8 +6,12 @@ Cifra keeps your passwords in a single encrypted file on your own disk. Nothing
 leaves the machine except an optional, anonymous breach check — and even then,
 only the first five characters of a SHA-1 hash.
 
-> **Status:** early. Phase 1 (vault + audit + CLI) and Phase 2 (desktop UI) are
-> built. Browser autofill and automatic password rotation are planned, not built.
+> **Status:** early alpha (pre-release `v0.2.0-alpha.1`). Phase 1 (vault + audit
+> + CLI), Phase 2 (desktop UI) and Phase 3 (experimental Brave/Chrome autofill)
+> are built. Phase 4 is in progress: local password history/restore, assisted
+> password change forms and encrypted local backups are implemented; site
+> submission stays manual. Binaries are unsigned — test with a disposable vault
+> and back up your vault first.
 
 ## Why
 
@@ -29,11 +33,34 @@ servers.**
 Requires Rust (stable) and the Visual Studio C++ build tools on Windows.
 
 ```sh
-cargo build --release
+cargo build --release --workspace
 ```
 
-The binaries land in `target/release/cifra.exe` (CLI) and
-`target/release/cifra-app.exe` (desktop UI).
+The binaries land in `target/release/cifra.exe` (CLI),
+`target/release/cifra-app.exe` (desktop UI) and
+`target/release/cifra-host.exe` (native messaging host for the experimental
+browser extension).
+
+If the LTO link stalls on Windows, a non-LTO release build works as a fallback:
+
+```powershell
+cmd /c "set CARGO_PROFILE_RELEASE_LTO=false&& set CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16&& cargo build --release --workspace"
+```
+
+### Pre-release package
+
+The `v0.2.0-alpha.1` GitHub pre-release ships a Windows x64 zip with:
+
+- `cifra.exe`, `cifra-app.exe`, `cifra-host.exe`
+- `register-chrome.ps1` and `extension/` (experimental autofill)
+- `README.md`, `LICENSE`, `INSTALL.txt`, `SHA256SUMS.txt`
+
+These binaries are unsigned, so Windows SmartScreen may warn. Verify the zip
+against `SHA256SUMS.txt` before use. Keep the folder in one place: the
+desktop shortcut and native host registration point at the extracted
+executables. For autofill, load `extension/` unpacked in Brave/Chrome
+Developer mode, then run `.\register-chrome.ps1` from the extracted folder and
+restart the browser.
 
 ## Usage
 
@@ -113,8 +140,8 @@ demo mode (master password `demo`) for fast UI iteration.
 
 1. **Phase 1 — vault + audit + CLI** ✅
 2. **Phase 2 — Tauri desktop UI** ✅
-3. **Phase 3 — browser extension + native messaging** (autofill without CDP hacks)
-4. **Phase 4 — rotation engine** (start with one API-backed site, not twenty)
+3. **Phase 3 — browser extension + native messaging** ✅ (experimental, Brave/Chrome on Windows)
+4. **Phase 4 — rotation engine** 🚧 (history, assisted change forms and local backups done; submission stays manual)
 
 ## Development
 
